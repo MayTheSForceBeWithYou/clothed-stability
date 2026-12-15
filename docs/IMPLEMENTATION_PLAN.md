@@ -8,7 +8,7 @@ work progresses — each step is checked off only when its verification passes.
 | **Current phase** | Phase 1 — canonical models, adapter interfaces, registry |
 | **Branch** | `phase1CanonicalModels` |
 | **Started from** | `b004a1e` on `main` |
-| **Status** | In progress — steps 1-6 of 10 done (142 tests green) |
+| **Status** | In progress — steps 1-8 of 10 done (146 tests green) |
 
 Legend: `[ ]` not started · `[~]` in progress · `[x]` done and verified · `[!]` blocked
 
@@ -71,14 +71,14 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
       `kindsSupporting`. Verify: **resolves a registered stub adapter** (exit
       criterion 1); duplicate registration rejected; unknown lookups return
       `undefined`.
-- [~] **7. `WorkItem` → `AdoWorkItem`** — moved into `ado-client` carrying the raw
+- [x] **7. `WorkItem` → `AdoWorkItem`** — moved into `ado-client` carrying the raw
       ADO `fields` bag; `core` re-exports a deprecated alias. Verify: existing 108
       tests pass unchanged (exit criterion 3).
-- [ ] **8. L11 fix** — planner compares ADO reference names against the raw
+- [x] **8. L11 fix** — planner compares ADO reference names against the raw
       `fields` bag. Verify: **`clearFields: ["System.Description"]` applies**
       (exit criterion 4); `setFields` no-op detection works on reference names;
       `README.md` defect note removed.
-- [ ] **9. Contract-suite scaffolding** — `runWorkItemSourceContract` /
+- [~] **9. Contract-suite scaffolding** — `runWorkItemSourceContract` /
       `runWorkItemTargetContract` in `core/src/testing/`, plus in-memory fakes.
       Verify: **suite runs green against a fake adapter** (exit criterion 2), and
       fails when the fake violates an invariant.
@@ -101,6 +101,20 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
   `unknown` form and the concrete type is restored by the type argument on
   `getSource` / `getTarget`. Verified: the registry tests register
   `SourceAdapter<CanonicalWorkItem>` with no cast.
+
+- **The spec's deprecated-alias plan for `WorkItem` was impossible** (step 7).
+  SPEC.md section 8.3 says `core` re-exports `WorkItem` as a deprecated alias of
+  `AdoWorkItem` "so the move is not a flag-day". That cannot work: `ado-client`
+  already depends on `core`, so a re-export in the other direction is a cycle.
+  Checked the alternative and it was unnecessary anyway -- every consumer of
+  `WorkItem` (`migrators`, `bulk-updater`) already depends on `ado-client`, and
+  `cli` never used the type. So the move is a clean break with no deprecated
+  surface to remove later, which is a better outcome than the spec described.
+  `MigrationStatus` and `MigrationResult` stay in `core`, marked `@deprecated`,
+  because `IMigrator` still uses them until the orchestrator lands.
+- **`AdoWorkItem.tags` is `readonly string[]`**, which required widening
+  `normalizeTags` in the planner. Noted only because it is the kind of ripple a
+  reviewer will see in the diff without an obvious cause.
 
 ### Unplanned work absorbed
 

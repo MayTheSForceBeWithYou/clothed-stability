@@ -205,21 +205,15 @@ Create a JSON spec file describing what to select and what to change:
 
 | Operation     | Description                                                 |
 | ------------- | ----------------------------------------------------------- |
-| `setFields`   | Set field values                                            |
-| `clearFields` | Set fields to `null`                                        |
+| `setFields`   | Set field values (only if the current value differs)        |
+| `clearFields` | Set fields to `null` (only if currently non-null)           |
 | `addTags`     | Add tags (skipped if tag already present, case-insensitive) |
 | `removeTags`  | Remove tags (skipped if tag not present, case-insensitive)  |
 
-> **Known defect — `setFields` / `clearFields` no-op detection does not work for
-> ADO reference names.** The planner compares each key against the in-memory
-> `WorkItem` (`title`, `state`, `description`, …), not against ADO reference
-> names (`System.Description`, …). So `setFields` is always written even when the
-> value is unchanged, and **`clearFields` entries using reference names are
-> silently dropped and never applied**. Tag operations are unaffected. Fixing
-> this needs the field-mapping layer from the source/target plugin design, so it
-> is tracked there rather than patched twice.
-> See `packages/bulk-updater/src/planner.ts` and
-> `packages/ado-client/src/client.ts` (`mapFields`).
+Field keys are ADO **reference names** (`System.Description`,
+`Microsoft.VSTS.Common.Priority`, `Custom.Workaround`). They are compared
+against the raw field bag carried on `AdoWorkItem`, so no-op detection works
+for any field the API returns, custom fields included.
 
 ### Safety Notes
 
@@ -265,7 +259,6 @@ node packages/cli/dist/index.js bulk-update \
 - Tags are stored as a semicolon-delimited string; ordering may change after update
 - `batchSize` is applied as a **concurrency limit**, not a request batch size
 - A dry-run report counts previewed items under `totalUpdated`; nothing is written
-- `clearFields` with ADO reference names is dropped — see the defect note above
 
 ---
 

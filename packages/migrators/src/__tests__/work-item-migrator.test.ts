@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { IAdoClient } from '@clothed-stability/ado-client';
 import type { Logger } from '@clothed-stability/utils';
-import type { WorkItem } from '@clothed-stability/core';
+import type { AdoWorkItem } from '@clothed-stability/ado-client';
 import { WorkItemMigrator } from '../work-item-migrator.js';
 
 function makeLogger(): Logger {
@@ -13,8 +13,19 @@ function makeLogger(): Logger {
   } as unknown as Logger;
 }
 
-function makeItem(overrides: Partial<WorkItem> = {}): WorkItem {
-  return { id: 1, title: 'Item', type: 'Task', state: 'Active', ...overrides };
+function makeItem(overrides: Partial<AdoWorkItem> = {}): AdoWorkItem {
+  const { fields: fieldOverrides, ...rest } = overrides;
+  const base = { id: 1, title: 'Item', type: 'Task', state: 'Active', ...rest };
+  return {
+    ...base,
+    fields: {
+      'System.Id': base.id,
+      'System.Title': base.title,
+      'System.WorkItemType': base.type,
+      'System.State': base.state,
+      ...fieldOverrides,
+    },
+  };
 }
 
 interface Clients {
@@ -23,7 +34,7 @@ interface Clients {
   createWorkItem: ReturnType<typeof vi.fn>;
 }
 
-function makeClients(sourceItems: WorkItem[]): Clients {
+function makeClients(sourceItems: AdoWorkItem[]): Clients {
   const createWorkItem = vi
     .fn()
     .mockImplementation((_project: string, _type: string, fields: Record<string, unknown>) =>

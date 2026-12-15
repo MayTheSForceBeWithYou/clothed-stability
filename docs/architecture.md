@@ -34,6 +34,8 @@ cli ──────────────────┬──► core
                       ├──► migrators
                       └──► bulk-updater
 
+core ─────────────────────► utils
+
 ado-client ───────────┬──► core
                       └──► utils
 
@@ -45,6 +47,10 @@ bulk-updater ─────────┬──► core
                       ├──► utils
                       └──► ado-client
 ```
+
+`core` depends on `utils` for the pino `Logger` type carried by
+`AdapterContext`; `utils` depends on nothing in the workspace, so the graph stays
+acyclic.
 
 No circular dependencies.  
 Business logic is isolated in `core` and `migrators`.  

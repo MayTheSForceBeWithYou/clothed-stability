@@ -1,10 +1,16 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { IAdoClient } from '@clothed-stability/ado-client';
-import type { WorkItem } from '@clothed-stability/core';
+import type { AdoWorkItem } from '@clothed-stability/ado-client';
 import { selectWorkItems } from '../selector.js';
 
-function makeItem(id: number): WorkItem {
-  return { id, title: `Item ${String(id)}`, type: 'Task', state: 'Active' };
+function makeItem(id: number): AdoWorkItem {
+  const fields = {
+    'System.Id': id,
+    'System.Title': `Item ${String(id)}`,
+    'System.WorkItemType': 'Task',
+    'System.State': 'Active',
+  };
+  return { id, title: `Item ${String(id)}`, type: 'Task', state: 'Active', fields };
 }
 
 describe('selectWorkItems', () => {

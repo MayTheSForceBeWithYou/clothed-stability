@@ -262,6 +262,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@clothed-stability/utils':
+        specifier: workspace:*
+        version: link:../utils
       zod:
         specifier: ^3.24.2
         version: 3.25.76
