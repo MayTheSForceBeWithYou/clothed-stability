@@ -1,10 +1,8 @@
-/* eslint-disable @typescript-eslint/no-deprecated --
- * This file deliberately exercises WorkItemMigrator alongside the orchestrator
- * to prove they behave identically. Both go away together when the migrator is
- * deleted.
- */
-import { describe, expect, it, vi } from 'vitest';
-import { parseConfig } from '@clothed-stability/core';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MigrationJournal, parseConfig } from '@clothed-stability/core';
 import type { NormalizedConfig } from '@clothed-stability/core';
 import { createAdoWorkItemSource, createAdoWorkItemTarget } from '@clothed-stability/ado-client';
 import type { AdoWorkItem, IAdoClient } from '@clothed-stability/ado-client';
@@ -87,16 +85,24 @@ function adoItem(id: number, fields: Record<string, unknown> = {}): AdoWorkItem 
 interface Captured {
   readonly client: IAdoClient;
   readonly creates: { project: string; type: string; fields: Record<string, unknown> }[];
+  readonly createWorkItem: ReturnType<typeof vi.fn>;
+  readonly getWorkItem: ReturnType<typeof vi.fn>;
 }
 
 function capturingClient(items: readonly AdoWorkItem[]): Captured {
   const creates: Captured['creates'] = [];
   let nextId = 9000;
 
+  const getWorkItem = vi.fn((_p: string, id: number) => Promise.resolve(adoItem(id)));
+  const createWorkItem = vi.fn((project: string, type: string, fields: Record<string, unknown>) => {
+    creates.push({ project, type, fields });
+    return Promise.resolve(adoItem(nextId++));
+  });
+
   const client = {
     validateConnection: vi.fn(() => Promise.resolve()),
     listProjects: vi.fn(() => Promise.resolve([])),
-    getWorkItem: vi.fn((_p: string, id: number) => Promise.resolve(adoItem(id))),
+    getWorkItem,
     getWorkItemsByIds: vi.fn((_p: string, ids: number[]) =>
       Promise.resolve(items.filter((i) => ids.includes(i.id))),
     ),
@@ -110,14 +116,11 @@ function capturingClient(items: readonly AdoWorkItem[]): Captured {
           .slice(0, top),
       ),
     ),
-    createWorkItem: vi.fn((project: string, type: string, fields: Record<string, unknown>) => {
-      creates.push({ project, type, fields });
-      return Promise.resolve(adoItem(nextId++));
-    }),
+    createWorkItem,
     updateWorkItem: vi.fn((_p: string, id: number) => Promise.resolve(adoItem(id))),
   } as unknown as IAdoClient;
 
-  return { client, creates };
+  return { client, creates, createWorkItem, getWorkItem };
 }
 
 function quietLogger(): Logger {
@@ -137,7 +140,26 @@ interface RunOptions {
   readonly fetchFn?: typeof fetch;
   readonly domains?: readonly string[];
   readonly config?: NormalizedConfig;
+  /** Reuse a journal across runs, to exercise idempotency and resume. */
+  readonly journal?: MigrationJournal;
 }
+
+let journalDir: string;
+
+/** A fresh journal per test: the default path would leak state between them. */
+function freshJournal(name = 'journal.jsonl'): MigrationJournal {
+  const journal = new MigrationJournal(join(journalDir, name));
+  journal.load();
+  return journal;
+}
+
+beforeEach(() => {
+  journalDir = mkdtempSync(join(tmpdir(), 'orchestrator-journal-'));
+});
+
+afterEach(() => {
+  rmSync(journalDir, { recursive: true, force: true });
+});
 
 async function runOrchestrator(
   sourceClient: IAdoClient,
@@ -154,6 +176,7 @@ async function runOrchestrator(
     ...(options.dryRun !== undefined ? { dryRun: options.dryRun } : {}),
     ...(options.fetchFn !== undefined ? { fetchFn: options.fetchFn } : {}),
     ...(options.domains !== undefined ? { domains: options.domains } : {}),
+    journal: options.journal ?? freshJournal(),
     createAdapters: () => ({
       source: createAdoWorkItemSource({ clientFactory: () => sourceClient }),
       target: createAdoWorkItemTarget({ clientFactory: () => targetClient }),
@@ -355,6 +378,7 @@ describe('orchestration', () => {
         registry: buildRegistry([]),
         credentials: credentials(config),
         logger: quietLogger(),
+        journal: freshJournal(),
         since: new Date('2026-01-01T00:00:00Z'),
         createAdapters: () => ({
           source: createAdoWorkItemSource({
@@ -364,5 +388,194 @@ describe('orchestration', () => {
         }),
       }),
     ).rejects.toThrow(/does not support incremental extraction/);
+  });
+});
+
+describe('idempotency (exit criterion)', () => {
+  // The defect this phase exists to close: a second run used to duplicate
+  // every work item in the project.
+  it('running twice against the same source creates nothing the second time', async () => {
+    const journal = freshJournal();
+
+    const firstTarget = capturingClient([]);
+    const first = await runOrchestrator(capturingClient(FIXTURE).client, firstTarget.client, {
+      journal,
+    });
+    expect(firstTarget.creates).toHaveLength(3);
+    expect(first.domains[0]?.counts.created).toBe(3);
+
+    const secondTarget = capturingClient([]);
+    const second = await runOrchestrator(capturingClient(FIXTURE).client, secondTarget.client, {
+      journal,
+    });
+
+    expect(secondTarget.creates).toHaveLength(0);
+    expect(second.domains[0]?.counts.unchanged).toBe(3);
+    expect(second.domains[0]?.counts.created).toBe(0);
+  });
+
+  it('short-circuits without calling the target at all', async () => {
+    const journal = freshJournal();
+    await runOrchestrator(capturingClient(FIXTURE).client, capturingClient([]).client, {
+      journal,
+    });
+
+    const target = capturingClient([]);
+    await runOrchestrator(capturingClient(FIXTURE).client, target.client, { journal });
+
+    // Not merely "no writes": no upsert reaches the adapter, so no read either.
+    expect(target.createWorkItem).not.toHaveBeenCalled();
+    expect(target.getWorkItem).not.toHaveBeenCalled();
+  });
+
+  it('survives a reload: the mapping is on disk, not in memory', async () => {
+    const path = join(journalDir, 'reload.jsonl');
+    const a = new MigrationJournal(path);
+    a.load();
+    await runOrchestrator(capturingClient(FIXTURE).client, capturingClient([]).client, {
+      journal: a,
+    });
+
+    const b = new MigrationJournal(path);
+    b.load();
+    const target = capturingClient([]);
+    const report = await runOrchestrator(capturingClient(FIXTURE).client, target.client, {
+      journal: b,
+    });
+
+    expect(target.creates).toHaveLength(0);
+    expect(report.domains[0]?.counts.unchanged).toBe(3);
+  });
+
+  it('updates rather than creates when the source content changed', async () => {
+    const journal = freshJournal();
+    await runOrchestrator(capturingClient(FIXTURE).client, capturingClient([]).client, {
+      journal,
+    });
+
+    const changed = [
+      adoItem(1, { 'System.Title': 'Fix login bug (revised)', 'System.WorkItemType': 'Bug' }),
+      ...FIXTURE.slice(1),
+    ];
+    const target = capturingClient([]);
+    const report = await runOrchestrator(capturingClient(changed).client, target.client, {
+      journal,
+    });
+
+    expect(report.domains[0]?.counts.updated).toBe(1);
+    expect(report.domains[0]?.counts.unchanged).toBe(2);
+    expect(target.creates).toHaveLength(0);
+  });
+
+  it('records the target id so the mapping is usable', async () => {
+    const journal = freshJournal();
+    await runOrchestrator(capturingClient(FIXTURE).client, capturingClient([]).client, {
+      journal,
+    });
+
+    const record = journal.get({
+      sourceSystem: 'Azure DevOps (source)',
+      domain: 'workItems',
+      sourceId: '1',
+    });
+    expect(record?.targetSystem).toBe('Azure DevOps (target)');
+    expect(record?.targetId).toBe('9000');
+    expect(record?.status).toBe('created');
+  });
+
+  // A dry run writing the journal would be a write, and would make the next
+  // live run skip everything it only previewed.
+  it('a dry run records nothing in the journal', async () => {
+    const journal = freshJournal();
+    await runOrchestrator(capturingClient(FIXTURE).client, capturingClient([]).client, {
+      journal,
+      dryRun: true,
+    });
+    expect(journal.all()).toEqual([]);
+
+    const target = capturingClient([]);
+    await runOrchestrator(capturingClient(FIXTURE).client, target.client, { journal });
+    expect(target.creates).toHaveLength(3);
+  });
+
+  it('reports would-update in a dry run for an already-migrated item', async () => {
+    const journal = freshJournal();
+    await runOrchestrator(capturingClient(FIXTURE).client, capturingClient([]).client, {
+      journal,
+    });
+
+    const changed = [adoItem(1, { 'System.Title': 'Revised' }), ...FIXTURE.slice(1)];
+    const report = await runOrchestrator(
+      capturingClient(changed).client,
+      capturingClient([]).client,
+      { journal, dryRun: true },
+    );
+
+    expect(report.domains[0]?.counts['would-update']).toBe(1);
+    expect(report.domains[0]?.counts.unchanged).toBe(2);
+  });
+});
+
+describe('resume (exit criterion)', () => {
+  it('an interrupted run resumes without duplicating what it already wrote', async () => {
+    const path = join(journalDir, 'resume.jsonl');
+    const journal = new MigrationJournal(path);
+    journal.load();
+
+    // Interrupt after the second item: the third never gets written.
+    const partialTarget = capturingClient([]);
+    let created = 0;
+    partialTarget.createWorkItem.mockImplementation(
+      (_p: string, _t: string, fields: Record<string, unknown>) => {
+        created += 1;
+        if (created > 2) return Promise.reject(new Error('killed'));
+        partialTarget.creates.push({ project: _p, type: _t, fields });
+        return Promise.resolve(adoItem(9000 + created));
+      },
+    );
+
+    const partial = await runOrchestrator(capturingClient(FIXTURE).client, partialTarget.client, {
+      journal,
+    });
+    expect(partial.domains[0]?.counts.created).toBe(2);
+    expect(partial.domains[0]?.counts.failed).toBe(1);
+
+    // Restart from the journal on disk, as a fresh process would.
+    const resumed = new MigrationJournal(path);
+    resumed.load();
+    expect(resumed.all()).toHaveLength(2);
+
+    const resumeTarget = capturingClient([]);
+    const report = await runOrchestrator(capturingClient(FIXTURE).client, resumeTarget.client, {
+      journal: resumed,
+    });
+
+    // Only the item that never landed is written; the first two are untouched.
+    expect(resumeTarget.creates).toHaveLength(1);
+    expect(report.domains[0]?.counts.created).toBe(1);
+    expect(report.domains[0]?.counts.unchanged).toBe(2);
+  });
+
+  it('tolerates a journal whose last line was truncated by the kill', async () => {
+    const path = join(journalDir, 'truncated.jsonl');
+    const journal = new MigrationJournal(path);
+    journal.load();
+    await runOrchestrator(capturingClient(FIXTURE).client, capturingClient([]).client, {
+      journal,
+    });
+
+    // Simulate a process killed mid-append.
+    const { readFileSync, writeFileSync } = await import('node:fs');
+    writeFileSync(path, `${readFileSync(path, 'utf-8')}{"sourceSystem":"Azure Dev`, 'utf-8');
+
+    const resumed = new MigrationJournal(path);
+    resumed.load();
+    const target = capturingClient([]);
+    const report = await runOrchestrator(capturingClient(FIXTURE).client, target.client, {
+      journal: resumed,
+    });
+
+    expect(target.creates).toHaveLength(0);
+    expect(report.domains[0]?.counts.unchanged).toBe(3);
   });
 });

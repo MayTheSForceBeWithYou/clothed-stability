@@ -13,3 +13,5 @@ export * from './canonical/index.js';
 export { buildRegistry, rolesSupporting } from './registry.js';
 export type { AdapterRegistry, RegistrableAdapter } from './registry.js';
 export * from './config/index.js';
+export { MigrationJournal, MappingConflictError, contentHashOf, mappingKeyOf } from './journal.js';
+export type { MappingKey, MappingRecord, JournalStats } from './journal.js';

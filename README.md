@@ -223,6 +223,27 @@ Exit codes: `0` success, `1` one or more items failed, `2` config invalid,
 `3` preflight failed (credentials, connectivity, or a capability gap under
 `onCapabilityGap: "fail"`).
 
+### Re-running is safe
+
+Every live run records a source-to-target **ID mapping journal** (default
+`./output/migration-journal.jsonl`). On a later run, an item whose mapping is
+known and whose content is unchanged is reported `unchanged` and the target is
+not called at all.
+
+```bash
+ado-migrate journal inspect
+ado-migrate journal inspect --domain workItems --list
+ado-migrate journal inspect --source-system "Azure DevOps Cloud"
+```
+
+- **Running twice creates nothing the second time.**
+- **An interrupted run resumes.** Each mapping is appended as it happens, so a
+  killed process keeps everything it had already written; a truncated final line
+  is tolerated on reload, since that is exactly what a kill leaves behind.
+- **A dry run writes nothing to the journal**, so a preview never makes the next
+  live run skip work it did not do.
+- Changed source content produces an `updated` rather than a duplicate.
+
 ---
 
 ## Inspecting a build
