@@ -1,18 +1,25 @@
 name: CI
 
 on:
+  # `push` is restricted to main so it never overlaps with `pull_request`: both
+  # events fire for the same commit on a PR branch, and because their refs differ
+  # ("refs/heads/<branch>" vs "refs/pull/<n>/merge") no concurrency group can
+  # merge them without cancelling one and leaving a failed-looking check. Branch
+  # work is covered by `pull_request`; open a draft PR to get CI before review.
   push:
+    branches: [main]
   pull_request:
     branches: [main]
 
 permissions:
   contents: read
 
-# A PR branch would otherwise be built twice (push + pull_request); keep only the
-# newest run per ref.
+# Successive pushes to a PR branch supersede each other. `head_ref` is set on
+# pull_request events and `ref_name` on push, so both resolve to the branch name.
+# Pushes to main are never cancelled -- every commit on main gets a full result.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ci:
