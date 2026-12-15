@@ -1,3 +1,9 @@
+/* eslint-disable @typescript-eslint/no-deprecated --
+ * MigrationStatus and MigrationResult are deprecated in favour of RunItemStatus
+ * and the run report. They stay until IMigrator is retired with the orchestrator
+ * (SPEC.md section 15.3, phase 3). Suppressed here rather than un-deprecated, so
+ * the warning keeps firing for any NEW use.
+ */
 import type { MigrationResult } from '@clothed-stability/core';
 
 /**

@@ -1,16 +1,21 @@
 import { describe, it, expect } from 'vitest';
-import type { WorkItem } from '@clothed-stability/core';
+import type { AdoWorkItem } from '@clothed-stability/ado-client';
 import { buildFieldsFromChange, mergeTags } from '../field-builder.js';
 import type { UpdatePlan } from '../types.js';
 
-function makePlan(workItem: Partial<WorkItem>, change: UpdatePlan['change']): UpdatePlan {
+function makePlan(workItem: Partial<AdoWorkItem>, change: UpdatePlan['change']): UpdatePlan {
+  const base = { id: 1, title: 'Test', type: 'Task', state: 'Active', ...workItem };
   return {
     workItem: {
-      id: 1,
-      title: 'Test',
-      type: 'Task',
-      state: 'Active',
-      ...workItem,
+      ...base,
+      fields: {
+        'System.Id': base.id,
+        'System.Title': base.title,
+        'System.WorkItemType': base.type,
+        'System.State': base.state,
+        ...(base.tags !== undefined ? { 'System.Tags': base.tags.join('; ') } : {}),
+        ...base.fields,
+      },
     },
     status: 'planned',
     change,

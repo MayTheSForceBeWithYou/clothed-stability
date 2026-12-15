@@ -1,42 +1,26 @@
-/**
- * Represents a work item entity in a migration context.
+/* eslint-disable @typescript-eslint/no-deprecated --
+ * MigrationStatus and MigrationResult are deprecated in favour of RunItemStatus
+ * and the run report. They stay until IMigrator is retired with the orchestrator
+ * (SPEC.md section 15.3, phase 3). Suppressed here rather than un-deprecated, so
+ * the warning keeps firing for any NEW use.
  */
-export interface WorkItem {
-  id: number;
-  title: string;
-  type: string;
-  state: string;
-  assignedTo?: string;
-  areaPath?: string;
-  iterationPath?: string;
-  description?: string;
-  tags?: string[];
-}
+/**
+ * Legacy result types.
+ *
+ * `WorkItem`, `Project` and `WorkItemType` used to live here. They were Azure
+ * DevOps wire shapes -- numeric ids, backslash-delimited paths, HTML in a bare
+ * `string` -- exported from `core` as if they were system-neutral. They now live
+ * in `@clothed-stability/ado-client` as `AdoWorkItem`, `AdoProject` and
+ * `AdoWorkItemType`; `core` exports `CanonicalWorkItem` and friends instead.
+ *
+ * The two types below are still used by `IMigrator`, which is retired when the
+ * orchestrator lands. They are superseded by `RunItemStatus` and the run report.
+ */
 
-/**
- * Represents an Azure DevOps project.
- */
-export interface Project {
-  id: string;
-  name: string;
-  description?: string;
-  url: string;
-}
-
-/**
- * Represents an Azure DevOps work item type.
- */
-export interface WorkItemType {
-  name: string;
-  referenceName: string;
-  description?: string;
-}
-
-/**
- * Represents the result of a migration operation.
- */
+/** @deprecated Superseded by `RunItemStatus`. Removed with `IMigrator`. */
 export type MigrationStatus = 'pending' | 'in-progress' | 'completed' | 'failed' | 'skipped';
 
+/** @deprecated Superseded by the run report's `RunItemResult`. */
 export interface MigrationResult {
   sourceId: number;
   targetId?: number;

@@ -6,3 +6,5 @@ export type {
   AdoClientOptions,
   CreateAdoClientOptions,
 } from './types.js';
+export { readAdoField } from './work-item.js';
+export type { AdoWorkItem, AdoProject, AdoWorkItemType } from './work-item.js';

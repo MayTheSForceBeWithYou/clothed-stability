@@ -1,15 +1,16 @@
-import type { WorkItem } from '@clothed-stability/core';
+import { readAdoField } from '@clothed-stability/ado-client';
+import type { AdoWorkItem } from '@clothed-stability/ado-client';
 import type { BulkUpdateSpec } from './spec.js';
 import type { UpdatePlan, UpdateChange } from './types.js';
 
 const CLOSED_STATES = ['Closed', 'Done', 'Removed', 'Resolved'];
 
-function normalizeTags(tags: string[] | undefined): string[] {
+function normalizeTags(tags: readonly string[] | undefined): string[] {
   if (!tags) return [];
   return [...new Set(tags.map((t) => t.trim()).filter(Boolean))];
 }
 
-export function planUpdates(items: WorkItem[], spec: BulkUpdateSpec): UpdatePlan[] {
+export function planUpdates(items: AdoWorkItem[], spec: BulkUpdateSpec): UpdatePlan[] {
   const ops = spec.operations;
   const opts = spec.options;
 
@@ -20,13 +21,17 @@ export function planUpdates(items: WorkItem[], spec: BulkUpdateSpec): UpdatePlan
 
     const change: UpdateChange = {};
 
-    // Compute setFields — only those whose value differs from current
+    // setFields: keep only the fields whose value actually differs.
+    //
+    // Spec keys are ADO *reference names* (`System.Description`,
+    // `Microsoft.VSTS.Common.Priority`), so they are compared against the raw
+    // field bag. Comparing them against the camelCase convenience view, as this
+    // did previously, matched nothing: every field looked changed and was always
+    // rewritten, while `clearFields` looked already-empty and was always dropped.
     if (ops.setFields && Object.keys(ops.setFields).length > 0) {
       const effectiveSet: Record<string, string | number | boolean | null> = {};
-      const itemAsMap = item as unknown as Record<string, unknown>;
       for (const [key, value] of Object.entries(ops.setFields)) {
-        const currentValue = itemAsMap[key];
-        if (currentValue !== value) {
+        if (readAdoField(item, key) !== value) {
           effectiveSet[key] = value;
         }
       }
@@ -35,13 +40,9 @@ export function planUpdates(items: WorkItem[], spec: BulkUpdateSpec): UpdatePlan
       }
     }
 
-    // Compute clearFields — only those not already null/undefined
+    // clearFields: keep only the fields that currently hold a value.
     if (ops.clearFields && ops.clearFields.length > 0) {
-      const itemAsMap = item as unknown as Record<string, unknown>;
-      const effectiveClear = ops.clearFields.filter((key) => {
-        const currentValue = itemAsMap[key];
-        return currentValue !== null && currentValue !== undefined;
-      });
+      const effectiveClear = ops.clearFields.filter((key) => readAdoField(item, key) !== undefined);
       if (effectiveClear.length > 0) {
         change.clearFields = effectiveClear;
       }

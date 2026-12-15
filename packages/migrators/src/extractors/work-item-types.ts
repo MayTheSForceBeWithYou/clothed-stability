@@ -1,5 +1,4 @@
-import type { IAdoClient } from '@clothed-stability/ado-client';
-import type { WorkItemType } from '@clothed-stability/core';
+import type { AdoWorkItemType, IAdoClient } from '@clothed-stability/ado-client';
 import type { IExtractor } from '../types.js';
 
 export interface WorkItemTypeExtractorOptions {
@@ -7,7 +6,7 @@ export interface WorkItemTypeExtractorOptions {
   projectName: string;
 }
 
-export class WorkItemTypeExtractor implements IExtractor<WorkItemType> {
+export class WorkItemTypeExtractor implements IExtractor<AdoWorkItemType> {
   readonly name = 'work-item-types';
   private readonly adoClient: IAdoClient;
   private readonly projectName: string;
@@ -17,7 +16,7 @@ export class WorkItemTypeExtractor implements IExtractor<WorkItemType> {
     this.projectName = options.projectName;
   }
 
-  extract(): Promise<WorkItemType[]> {
+  extract(): Promise<AdoWorkItemType[]> {
     return this.adoClient.listWorkItemTypes(this.projectName);
   }
 }

@@ -1,0 +1,161 @@
+# Implementation plan
+
+Living tracker for building the architecture in [`SPEC.md`](../SPEC.md). Updated as
+work progresses — each step is checked off only when its verification passes.
+
+| | |
+|---|---|
+| **Current phase** | Phase 1 complete. Next: phase 2 — config v2 and v1 compatibility |
+| **Branch** | `phase1CanonicalModels` |
+| **Started from** | `b004a1e` on `main` |
+| **Status** | Phase 1 complete — all 10 steps done, all 4 exit criteria met (186 tests green, from 108) |
+
+Legend: `[ ]` not started · `[~]` in progress · `[x]` done and verified · `[!]` blocked
+
+---
+
+## Inputs
+
+- [`SPEC.md`](../SPEC.md) — the design. Phase list in §17; phase 1 deliverables and
+  exit criteria quoted below.
+- [`docs/JIRA_SETUP_GUIDE.md`](JIRA_SETUP_GUIDE.md) — target-side research against
+  the real AIE project. Not required for phase 1, but its measurements already
+  change priorities (see "What the Jira guide changes" below).
+- Tag `journal-reference` (`b7977fb`) — ID-mapping store to port in phase 4.
+
+### What the Jira guide changes
+
+Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
+
+| Measure | Value | Consequence |
+|---|---|---|
+| Work items | **64,455** | Streaming `AsyncIterable` extract is non-negotiable, not a nicety. Confirms SPEC §7.2. |
+| Comments | **120,587** | Comments are a second write pass at ~2x item volume. |
+| Items with attachments | **~9,000** (extrapolated from a recent-biased 200-item sample) | Must stream, never buffer. Measure properly before phase 5. |
+| Work item types | **23** | The type map is large; `onUnmappedType: "fail"` is the right default. |
+| Distinct tags | **431** | Tag handling must be set-based, not list-based. |
+| Teams / area nodes | **51 / 66** | Area-path strategy matters more than assumed. |
+| Dominant relation | **ArtifactLink** (1,862 per 200 items) — commits, PRs, builds, branches | Mostly no Jira equivalent. `CanonicalLink` must carry them so they are *reported*, not silently dropped. |
+| Test-management items | **11,731** (18%) as *work item types* | Test Case/Suite/Plan are work items in ADO, blurring the `workItems` / `testPlans` domain boundary. Raised as a new question below. |
+| Hierarchy depth | Epic > Feature > Story/Enabler > Task (4 levels) | Exceeds Jira's standard 3 without Advanced Roadmaps — SPEC §11.1's flattening risk is real here, not theoretical. |
+
+---
+
+## Phase 1
+
+> **Deliverables:** canonical models (§8) and `RunItemStatus` (§12.2);
+> `SourceAdapter` / `TargetAdapter` / `AdapterContext` / `DomainCapabilities` /
+> `AdapterRegistry` (§7); `WorkItem` → `AdoWorkItem` moved into `ado-client`,
+> re-exported from `core` as a deprecated alias; contract-suite scaffolding for
+> `workItems` source and target; **L11 fixed**.
+>
+> **Exit criteria:** registry resolves a registered stub adapter; contract suite
+> runs against a fake adapter; existing 108 tests still pass; `clearFields` with a
+> reference name verifiably applies.
+
+### Exit criteria — evidence
+
+| Criterion | Evidence |
+|---|---|
+| Registry resolves a registered stub adapter | `packages/core/src/__tests__/registry.test.ts`, "resolves a registered source adapter" (+16 more) |
+| Contract suite runs against a fake adapter | `packages/core/src/__tests__/work-item-contract.test.ts` -- the suite runs 4 times (2 source harnesses, 2 target harnesses), 40 assertions |
+| Existing 108 tests still pass | 186 tests pass; the pre-existing suites are unchanged apart from fixtures gaining the raw `fields` bag |
+| `clearFields` with a reference name verifiably applies | `planner.test.ts`, "applies clearFields for a reference-named field that holds a value". Proven by re-introducing the original comparison: 3 tests fail, including this one |
+
+### Steps
+
+- [x] **1. Plan document** — this file, committed first so progress is reviewable.
+- [x] **2. Names and run status** — `DOMAIN_NAMES`, `SYSTEM_KINDS`, `RunItemStatus`
+      in `packages/core/src/canonical/`. Verify: exported, typecheck clean.
+- [x] **3. Shared canonical primitives** — `CanonicalRef`, `RichText`,
+      `CanonicalUser`, `CanonicalAttachment`, `CanonicalComment`, `CanonicalLink`,
+      `CanonicalRevision`, `CanonicalEntity`. Verify: typecheck + unit tests for
+      the helpers.
+- [x] **4. Per-domain canonical models** — `CanonicalWorkItem` complete; the other
+      five typed per §8.2. Verify: typecheck.
+- [x] **5. Adapter interfaces** — `AdapterContext`, `PreflightReport`,
+      `SourceAdapter`, `TargetAdapter`, `DomainCapabilities`, `UpsertOutcome`,
+      `ExtractOptions`. Verify: a stub adapter compiles against them.
+- [x] **6. Registry** — `buildRegistry`, `getSource`/`getTarget`/`list`/
+      `kindsSupporting`. Verify: **resolves a registered stub adapter** (exit
+      criterion 1); duplicate registration rejected; unknown lookups return
+      `undefined`.
+- [x] **7. `WorkItem` → `AdoWorkItem`** — moved into `ado-client` carrying the raw
+      ADO `fields` bag; `core` re-exports a deprecated alias. Verify: existing 108
+      tests pass unchanged (exit criterion 3).
+- [x] **8. L11 fix** — planner compares ADO reference names against the raw
+      `fields` bag. Verify: **`clearFields: ["System.Description"]` applies**
+      (exit criterion 4); `setFields` no-op detection works on reference names;
+      `README.md` defect note removed.
+- [x] **9. Contract-suite scaffolding** — `runWorkItemSourceContract` /
+      `runWorkItemTargetContract` in `core/src/testing/`, plus in-memory fakes.
+      Verify: **suite runs green against a fake adapter** (exit criterion 2), and
+      fails when the fake violates an invariant.
+- [x] **10. Close out** — full gate run, plan updated, PR opened.
+
+### Deviations from the spec
+
+- **`core` now depends on `@clothed-stability/utils`** (steps 2-6).
+  `AdapterContext` carries a pino `Logger`, which lives in `utils`. The
+  dependency is acyclic (`utils` depends only on pino) and `utils` is not a
+  system client, so SPEC.md section 5's layering rule is intact. The alternative
+  -- redeclaring a structural logger type in `core` -- would mean two `Logger`
+  types in one codebase. `docs/architecture.md` needs its graph updated at
+  close-out.
+- **`RegistrableAdapter` is `SourceAdapter<unknown> | TargetAdapter<unknown>`**,
+  not the `never`-parameterised form first tried. With `never`, every adapter
+  package would need a cast to register. `extract` returns its type parameter
+  (covariant) and `upsert` takes it as a method parameter (bivariant under
+  TypeScript's method rules), so concrete adapters are assignable to the
+  `unknown` form and the concrete type is restored by the type argument on
+  `getSource` / `getTarget`. Verified: the registry tests register
+  `SourceAdapter<CanonicalWorkItem>` with no cast.
+
+- **The spec's deprecated-alias plan for `WorkItem` was impossible** (step 7).
+  SPEC.md section 8.3 says `core` re-exports `WorkItem` as a deprecated alias of
+  `AdoWorkItem` "so the move is not a flag-day". That cannot work: `ado-client`
+  already depends on `core`, so a re-export in the other direction is a cycle.
+  Checked the alternative and it was unnecessary anyway -- every consumer of
+  `WorkItem` (`migrators`, `bulk-updater`) already depends on `ado-client`, and
+  `cli` never used the type. So the move is a clean break with no deprecated
+  surface to remove later, which is a better outcome than the spec described.
+  `MigrationStatus` and `MigrationResult` stay in `core`, marked `@deprecated`,
+  because `IMigrator` still uses them until the orchestrator lands.
+- **`AdoWorkItem.tags` is `readonly string[]`**, which required widening
+  `normalizeTags` in the planner. Noted only because it is the kind of ripple a
+  reviewer will see in the diff without an obvious cause.
+
+- **The contract suites need their own package entry point.** They import
+  `vitest`, so exporting them from the main barrel would make every production
+  consumer -- the CLI included -- load vitest at startup. They are published as
+  `@clothed-stability/core/testing` via an `exports` subpath, and the main
+  barrel is verified clean (`grep vitest packages/core/dist/index.js` finds
+  nothing). SPEC.md section 16.1 shows the suite living in `core/src/testing/`
+  but does not mention the entry-point split; it should.
+- **Deprecating `MigrationStatus` / `MigrationResult` broke lint.**
+  `strictTypeChecked` enables `@typescript-eslint/no-deprecated`, so the four
+  existing use sites in `core` and `migrators` became errors. Suppressed
+  file-locally with a reason pointing at phase 3, rather than un-deprecating:
+  verified that a *new* use still errors, so the signal survives.
+
+### Unplanned work absorbed
+
+- **Source-encoding guard** (`packages/core/src/__tests__/source-encoding.test.ts`).
+  Two NUL bytes were emitted into the registry's slot-key template literal while
+  writing step 6. They were syntactically valid and semantically harmless, and
+  `tsc`, ESLint and Prettier all accepted them -- the only symptom was git
+  classifying `registry.ts` as **binary**, which makes its diffs unreviewable.
+  Fixed (separator is now `|`), and a test now walks every tracked text file via
+  `git ls-files` asserting no NUL bytes and valid UTF-8. Verified by re-injecting
+  the defect and confirming the test names the file and byte offset. Not in the
+  spec; kept because nothing else in the toolchain catches this class.
+
+### New questions raised during implementation
+
+- **Q15 (new).** ADO models Test Plan / Test Suite / Test Case as **work item
+  types** — 11,731 items, 18% of AIE. SPEC.md treats `workItems` and `testPlans`
+  as separate domains. Does the `workItems` source adapter exclude the five
+  test-management types (leaving them to `testPlans`), or migrate them as
+  ordinary issues? Default taken for now: **exclude them from `workItems`** and
+  let `testPlans` own them, since migrating a Test Case as a Jira Story would be
+  hard to undo. Needs confirmation with Q10.

@@ -1,5 +1,11 @@
-import type { MigrationResult, WorkItem } from '@clothed-stability/core';
-import type { IAdoClient } from '@clothed-stability/ado-client';
+/* eslint-disable @typescript-eslint/no-deprecated --
+ * MigrationStatus and MigrationResult are deprecated in favour of RunItemStatus
+ * and the run report. They stay until IMigrator is retired with the orchestrator
+ * (SPEC.md section 15.3, phase 3). Suppressed here rather than un-deprecated, so
+ * the warning keeps firing for any NEW use.
+ */
+import type { MigrationResult } from '@clothed-stability/core';
+import type { AdoWorkItem, IAdoClient } from '@clothed-stability/ado-client';
 import { runWithConcurrency, type Logger } from '@clothed-stability/utils';
 import type { IMigrator } from './types.js';
 
@@ -41,7 +47,7 @@ export class WorkItemMigrator implements IMigrator {
     return results;
   }
 
-  private async migrateOne(item: WorkItem, dryRun: boolean): Promise<MigrationResult> {
+  private async migrateOne(item: AdoWorkItem, dryRun: boolean): Promise<MigrationResult> {
     if (dryRun) {
       this.logger.info(
         { sourceId: item.id, title: item.title, type: item.type },
@@ -67,7 +73,7 @@ export class WorkItemMigrator implements IMigrator {
 }
 
 function buildFields(
-  item: WorkItem,
+  item: AdoWorkItem,
   sourceProject: string,
   targetProject: string,
 ): Record<string, unknown> {

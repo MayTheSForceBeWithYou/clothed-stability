@@ -1,4 +1,4 @@
-import type { WorkItem } from '@clothed-stability/core';
+import type { AdoWorkItem } from '@clothed-stability/ado-client';
 import type { BulkUpdateSpec } from './spec.js';
 
 export interface UpdateChange {
@@ -11,7 +11,7 @@ export interface UpdateChange {
 export type UpdatePlanStatus = 'pending' | 'skipped' | 'planned';
 
 export interface UpdatePlan {
-  workItem: WorkItem;
+  workItem: AdoWorkItem;
   status: UpdatePlanStatus;
   skipReason?: string;
   change: UpdateChange;

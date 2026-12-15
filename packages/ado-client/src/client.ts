@@ -1,4 +1,4 @@
-import type { WorkItem, WorkItemType, Project } from '@clothed-stability/core';
+import type { AdoWorkItem, AdoWorkItemType, AdoProject } from './work-item.js';
 import type { IAdoClient, AdoClientOptions, CreateAdoClientOptions } from './types.js';
 import type { Logger } from '@clothed-stability/utils';
 import { createLogger } from '@clothed-stability/utils';
@@ -16,6 +16,8 @@ interface AdoWiqlResponse {
 }
 
 interface AdoWorkItemFields {
+  /** ADO returns far more fields than the tool names; keep them all. */
+  [referenceName: string]: unknown;
   'System.Id': number;
   'System.Title': string;
   'System.WorkItemType': string;
@@ -66,7 +68,7 @@ async function readResponseBody(response: Response): Promise<string | undefined>
   }
 }
 
-function mapFields(item: AdoWorkItemDetail): WorkItem {
+function mapFields(item: AdoWorkItemDetail): AdoWorkItem {
   const f = item.fields;
   const assignedTo = f['System.AssignedTo'];
   const assignedToStr = typeof assignedTo === 'object' ? assignedTo.displayName : assignedTo;
@@ -79,20 +81,22 @@ function mapFields(item: AdoWorkItemDetail): WorkItem {
         .filter(Boolean)
     : undefined;
 
-  const result: WorkItem = {
+  return {
     id: item.id,
     title: f['System.Title'],
     type: f['System.WorkItemType'],
     state: f['System.State'],
+    ...(assignedToStr !== undefined ? { assignedTo: assignedToStr } : {}),
+    ...(f['System.AreaPath'] !== undefined ? { areaPath: f['System.AreaPath'] } : {}),
+    ...(f['System.IterationPath'] !== undefined
+      ? { iterationPath: f['System.IterationPath'] }
+      : {}),
+    ...(f['System.Description'] !== undefined ? { description: f['System.Description'] } : {}),
+    ...(tags !== undefined ? { tags } : {}),
+    // Every field ADO returned, keyed by reference name. Callers driven by a
+    // user-supplied field list must read this, not the camelCase view above.
+    fields: { ...f },
   };
-
-  if (assignedToStr !== undefined) result.assignedTo = assignedToStr;
-  if (f['System.AreaPath'] !== undefined) result.areaPath = f['System.AreaPath'];
-  if (f['System.IterationPath'] !== undefined) result.iterationPath = f['System.IterationPath'];
-  if (f['System.Description'] !== undefined) result.description = f['System.Description'];
-  if (tags !== undefined) result.tags = tags;
-
-  return result;
 }
 
 /**
@@ -114,21 +118,21 @@ export class AdoClient implements IAdoClient {
   }
 
   async validateConnection(): Promise<void> {
-    await this.request<AdoListResponse<Project>>(
+    await this.request<AdoListResponse<AdoProject>>(
       'GET',
       `_apis/projects?$top=1&api-version=${API_VERSION}`,
     );
   }
 
-  async listProjects(): Promise<Project[]> {
-    const response = await this.request<AdoListResponse<Project>>(
+  async listProjects(): Promise<AdoProject[]> {
+    const response = await this.request<AdoListResponse<AdoProject>>(
       'GET',
       `_apis/projects?api-version=${API_VERSION}`,
     );
     return response.value;
   }
 
-  async getWorkItem(projectName: string, id: number): Promise<WorkItem> {
+  async getWorkItem(projectName: string, id: number): Promise<AdoWorkItem> {
     const enc = encodeURIComponent(projectName);
     const item = await this.request<AdoWorkItemDetail>(
       'GET',
@@ -137,11 +141,11 @@ export class AdoClient implements IAdoClient {
     return mapFields(item);
   }
 
-  async getWorkItemsByIds(projectName: string, ids: number[]): Promise<WorkItem[]> {
+  async getWorkItemsByIds(projectName: string, ids: number[]): Promise<AdoWorkItem[]> {
     if (ids.length === 0) return [];
     this.logger.info({ count: ids.length }, 'Fetching work items by IDs');
     const enc = encodeURIComponent(projectName);
-    const workItems: WorkItem[] = [];
+    const workItems: AdoWorkItem[] = [];
     for (let i = 0; i < ids.length; i += BATCH_SIZE) {
       const batch = ids.slice(i, i + BATCH_SIZE);
       const data = await this.request<AdoBatchResponse>(
@@ -153,26 +157,24 @@ export class AdoClient implements IAdoClient {
     return workItems;
   }
 
-  async listWorkItemTypes(projectName: string): Promise<WorkItemType[]> {
+  async listWorkItemTypes(projectName: string): Promise<AdoWorkItemType[]> {
     const enc = encodeURIComponent(projectName);
     const response = await this.request<AdoListResponse<AdoWorkItemTypeResponse>>(
       'GET',
       `${enc}/_apis/wit/workitemtypes?api-version=${API_VERSION}`,
     );
 
-    return response.value.map((wit): WorkItemType => {
-      const result: WorkItemType = {
+    return response.value.map((wit): AdoWorkItemType => {
+      const hasDescription = typeof wit.description === 'string' && wit.description.length > 0;
+      return {
         name: wit.name,
         referenceName: wit.referenceName,
+        ...(hasDescription ? { description: wit.description } : {}),
       };
-      if (typeof wit.description === 'string' && wit.description.length > 0) {
-        result.description = wit.description;
-      }
-      return result;
     });
   }
 
-  async queryWorkItems(projectName: string, wiql: string): Promise<WorkItem[]> {
+  async queryWorkItems(projectName: string, wiql: string): Promise<AdoWorkItem[]> {
     const enc = encodeURIComponent(projectName);
     const wiqlResponse = await this.request<AdoWiqlResponse>(
       'POST',
@@ -191,7 +193,7 @@ export class AdoClient implements IAdoClient {
     projectName: string,
     type: string,
     fields: Record<string, unknown>,
-  ): Promise<WorkItem> {
+  ): Promise<AdoWorkItem> {
     const enc = encodeURIComponent(projectName);
     const patch = Object.entries(fields).map(([key, value]) => ({
       op: 'add',
@@ -212,7 +214,7 @@ export class AdoClient implements IAdoClient {
     projectName: string,
     id: number,
     fields: Record<string, string | number | boolean | null>,
-  ): Promise<WorkItem> {
+  ): Promise<AdoWorkItem> {
     const enc = encodeURIComponent(projectName);
     const patch = Object.entries(fields).map(([key, value]) => ({
       op: 'add',

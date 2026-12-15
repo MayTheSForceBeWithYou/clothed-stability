@@ -1,4 +1,4 @@
-import type { WorkItem } from '@clothed-stability/core';
+import type { AdoWorkItem } from '@clothed-stability/ado-client';
 import type { IAdoClient } from '@clothed-stability/ado-client';
 import type { BulkUpdateSpec } from './spec.js';
 
@@ -13,12 +13,12 @@ export async function selectWorkItems(
   project: string,
   selection: BulkUpdateSpec['selection'],
   overrides: SelectorOverrides = {},
-): Promise<WorkItem[]> {
+): Promise<AdoWorkItem[]> {
   const effectiveIds = overrides.ids ?? selection.ids;
   const effectiveWiql = overrides.wiql ?? selection.wiql;
 
-  const byIdMap = new Map<number, WorkItem>();
-  const byWiqlMap = new Map<number, WorkItem>();
+  const byIdMap = new Map<number, AdoWorkItem>();
+  const byWiqlMap = new Map<number, AdoWorkItem>();
 
   if (effectiveIds && effectiveIds.length > 0) {
     const deduped = [...new Set(effectiveIds)];
@@ -35,7 +35,7 @@ export async function selectWorkItems(
     }
   }
 
-  const merged = new Map<number, WorkItem>([...byIdMap, ...byWiqlMap]);
+  const merged = new Map<number, AdoWorkItem>([...byIdMap, ...byWiqlMap]);
 
   let result = [...merged.values()].sort((a, b) => a.id - b.id);
 
