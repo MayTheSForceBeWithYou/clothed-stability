@@ -8,7 +8,10 @@ export default tseslint.config(
   {
     languageOptions: {
       parserOptions: {
-        project: true,
+        // `project: true` resolves the nearest tsconfig per file, which no longer
+        // covers __tests__ (the package tsconfigs exclude them from emit). The
+        // project service builds an inferred program for those instead.
+        projectService: true,
         tsconfigRootDir: import.meta.dirname,
       },
     },

@@ -38,11 +38,17 @@ describe('executeUpdates', () => {
     const updateWorkItem = vi.fn().mockResolvedValue(makeItem(1));
     const client = { updateWorkItem } as unknown as IAdoClient;
     const plans = [makePlan(1), makePlan(2)];
-    const results = await executeUpdates(client, 'MyProject', plans, {
-      dryRun: true,
-      concurrency: 2,
-      continueOnError: true,
-    }, noopLogger);
+    const results = await executeUpdates(
+      client,
+      'MyProject',
+      plans,
+      {
+        dryRun: true,
+        concurrency: 2,
+        continueOnError: true,
+      },
+      noopLogger,
+    );
 
     expect(updateWorkItem).not.toHaveBeenCalled();
     expect(results).toHaveLength(2);
@@ -54,11 +60,17 @@ describe('executeUpdates', () => {
     const client = { updateWorkItem } as unknown as IAdoClient;
     const plans = [makePlan(1), makePlan(2)];
 
-    const results = await executeUpdates(client, 'MyProject', plans, {
-      dryRun: false,
-      concurrency: 2,
-      continueOnError: true,
-    }, noopLogger);
+    const results = await executeUpdates(
+      client,
+      'MyProject',
+      plans,
+      {
+        dryRun: false,
+        concurrency: 2,
+        continueOnError: true,
+      },
+      noopLogger,
+    );
 
     expect(updateWorkItem).toHaveBeenCalledTimes(2);
     expect(results.every((r) => r.status === 'updated')).toBe(true);
@@ -69,11 +81,17 @@ describe('executeUpdates', () => {
     const client = { updateWorkItem } as unknown as IAdoClient;
     const plans = [makeSkippedPlan(1, 'closed'), makePlan(2)];
 
-    const results = await executeUpdates(client, 'MyProject', plans, {
-      dryRun: false,
-      concurrency: 2,
-      continueOnError: true,
-    }, noopLogger);
+    const results = await executeUpdates(
+      client,
+      'MyProject',
+      plans,
+      {
+        dryRun: false,
+        concurrency: 2,
+        continueOnError: true,
+      },
+      noopLogger,
+    );
 
     expect(updateWorkItem).toHaveBeenCalledTimes(1);
     const skipped = results.find((r) => r.id === 1);
@@ -87,11 +105,17 @@ describe('executeUpdates', () => {
     const client = { updateWorkItem } as unknown as IAdoClient;
     const plans = [makePlan(1)];
 
-    const results = await executeUpdates(client, 'MyProject', plans, {
-      dryRun: false,
-      concurrency: 1,
-      continueOnError: true,
-    }, noopLogger);
+    const results = await executeUpdates(
+      client,
+      'MyProject',
+      plans,
+      {
+        dryRun: false,
+        concurrency: 1,
+        continueOnError: true,
+      },
+      noopLogger,
+    );
 
     const result = results[0];
     expect(result?.status).toBe('failed');
@@ -104,11 +128,17 @@ describe('executeUpdates', () => {
     const plans = [makePlan(1)];
 
     await expect(
-      executeUpdates(client, 'MyProject', plans, {
-        dryRun: false,
-        concurrency: 1,
-        continueOnError: false,
-      }, noopLogger),
+      executeUpdates(
+        client,
+        'MyProject',
+        plans,
+        {
+          dryRun: false,
+          concurrency: 1,
+          continueOnError: false,
+        },
+        noopLogger,
+      ),
     ).rejects.toThrow('API error');
   });
 
@@ -127,11 +157,17 @@ describe('executeUpdates', () => {
     const client = { updateWorkItem } as unknown as IAdoClient;
     const plans = [makePlan(1), makePlan(2), makePlan(3), makePlan(4)];
 
-    await executeUpdates(client, 'MyProject', plans, {
-      dryRun: false,
-      concurrency: 2,
-      continueOnError: true,
-    }, noopLogger);
+    await executeUpdates(
+      client,
+      'MyProject',
+      plans,
+      {
+        dryRun: false,
+        concurrency: 2,
+        continueOnError: true,
+      },
+      noopLogger,
+    );
 
     expect(maxActive).toBeLessThanOrEqual(2);
     expect(updateWorkItem).toHaveBeenCalledTimes(4);

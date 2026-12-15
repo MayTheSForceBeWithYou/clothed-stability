@@ -1,2 +1,12 @@
 packages:
   - "packages/*"
+
+# esbuild (pulled in by vitest) ships prebuilt platform binaries via optional
+# dependencies, so its postinstall script is not needed — and skipping it keeps
+# installs offline-friendly. Both keys are declared on purpose: pnpm >= 11 reads
+# `allowBuilds` and exits non-zero on an undeclared ignored build script, while
+# pnpm 10 reads `ignoredBuiltDependencies`.
+allowBuilds:
+  esbuild: false
+ignoredBuiltDependencies:
+  - esbuild

@@ -13,8 +13,9 @@
   /core          – shared domain types, config schema, config loader
   /ado-client    – Azure DevOps REST API wrapper (all ADO calls live here)
   /migrators     – individual migration implementations
+  /bulk-updater  – in-place bulk edits of work items (plan/execute/report)
   /cli           – CLI entrypoint (Commander-based)
-  /utils         – shared utilities: structured logging (pino), retry/throttle
+  /utils         – shared utilities: logging (pino), retry/throttle, concurrency
 
 /test-fixtures   – sample JSON data for integration tests
 /docs            – architecture and planning docs
@@ -28,14 +29,21 @@
 
 ```
 cli ──────────────────┬──► core
-                      └──► utils
+                      ├──► utils
+                      ├──► ado-client
+                      ├──► migrators
+                      └──► bulk-updater
 
 ado-client ───────────┬──► core
                       └──► utils
 
 migrators ────────────┬──► core
-                      └──► utils
-                      └──► ado-client (future)
+                      ├──► utils
+                      └──► ado-client
+
+bulk-updater ─────────┬──► core
+                      ├──► utils
+                      └──► ado-client
 ```
 
 No circular dependencies.  
@@ -47,34 +55,46 @@ The `cli` layer contains no business logic — it parses arguments and delegates
 ## Design Decisions
 
 ### pnpm Workspaces
+
 - Provides fast, deterministic installs
 - Native workspace protocol for internal packages (`workspace:*`)
 - Supports per-package scripts and isolated `node_modules`
 
 ### TypeScript – Strict Mode
+
 - `strict: true` enabled globally
 - `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` also enabled
 - Target: `ES2022` / `NodeNext` modules for top-level `await` and native ESM
 
 ### Zod for Config Validation
+
 - Runtime schema validation of the JSON config file
 - Type inference ensures `MigrationConfig` matches the Zod schema automatically
 - Avoids manual type guards
 
 ### pino for Logging
+
 - Structured JSON logging by default
 - Optional pretty-print for local development
 - Named child loggers per component
 
 ### Retry / Throttle Utility
+
 - Generic exponential back-off with configurable max attempts, base delay, jitter
 - Concurrency throttle helper to avoid hitting API rate limits
+- `runWithConcurrency` worker pool, shared by the migrators and the bulk updater
 - No ADO-specific logic — reusable across any async operation
+- **Not yet wired in:** `ado-client` does not use `withRetry`, so 429/5xx
+  responses currently fail the request outright
 
 ### Commander for CLI
+
 - Well-established, minimal API surface
-- Three initial commands: `migrate`, `validate`, `dry-run`
-- All currently log "not implemented" — will be wired up in future issues
+- Commands: `migrate`, `validate`, `dry-run`, `bulk-update`
+- `migrate`, `validate`, and `bulk-update` are implemented; `dry-run` is still a
+  stub that logs "not implemented" (`packages/cli/src/commands/dry-run.ts`)
+- The entrypoint parses with `parseAsync` and converts a rejected action into a
+  single-line error plus a non-zero exit code
 
 ---
 

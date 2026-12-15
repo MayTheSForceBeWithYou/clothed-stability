@@ -13,8 +13,7 @@ export type {
 
 export { selectWorkItems } from './selector.js';
 export { planUpdates } from './planner.js';
-export { buildPatch } from './patch-builder.js';
-export type { JsonPatchOp } from './patch-builder.js';
+export { buildFieldsFromChange, mergeTags } from './field-builder.js';
 export { executeUpdates } from './executor.js';
 export type { ExecuteOptions } from './executor.js';
 export { buildReport, printSummary, writeReport } from './reporter.js';

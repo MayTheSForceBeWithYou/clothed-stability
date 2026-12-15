@@ -16,7 +16,16 @@ export function registerMigrateCommand(program: Command): void {
 
       const logger = createLogger({ name: 'cli:migrate', level: config.execution.logLevel });
 
-      logger.info({ config }, 'Loaded and validated migration config');
+      logger.info(
+        {
+          sourceOrganizationUrl: config.source.organizationUrl,
+          sourceProject: config.source.project,
+          targetOrganizationUrl: config.target.organizationUrl,
+          targetProject: config.target.project,
+          concurrency: config.execution.concurrency,
+        },
+        'Loaded and validated migration config',
+      );
       logger.info({ dryRun }, 'Starting migration');
 
       const sourcePat = resolveAuth(config.source.auth);
@@ -53,7 +62,7 @@ export function registerMigrateCommand(program: Command): void {
       console.log(`  Failed:    ${String(failed)}`);
 
       if (failed > 0) {
-        process.exit(1);
+        process.exitCode = 1;
       }
     });
 }
