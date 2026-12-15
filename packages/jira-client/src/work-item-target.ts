@@ -9,7 +9,11 @@ import {
 } from '@clothed-stability/core';
 import type {
   AdapterContext,
+  CanonicalLink,
   CanonicalWorkItem,
+  LinkPassEntry,
+  LinkPassResult,
+  TargetIdResolver,
   DomainCapabilities,
   PreflightReport,
   TargetAdapter,
@@ -17,6 +21,7 @@ import type {
   WorkItemMapping,
 } from '@clothed-stability/core';
 import { JiraClient } from './client.js';
+import { isArtifactLink } from '@clothed-stability/core';
 import type { IJiraClient } from './types.js';
 
 /**
@@ -38,19 +43,50 @@ export interface JiraWorkItemTargetOptions {
 /**
  * Capabilities describe **this adapter**.
  *
- * Comments, attachments, links and history are not written yet -- and crucially
- * the ADO *source* does not extract them either, so there is nothing to write.
- * Claiming them would suppress the warning that content is being dropped.
+ * `history` stays false: Jira's changelog is system-generated and cannot be
+ * recreated, so revisions are reported as dropped rather than claimed.
  */
 function targetCapabilities(): DomainCapabilities {
   return {
     ...noCapabilities(),
+    comments: true,
+    attachments: true,
+    links: true,
     hierarchy: true,
     customFields: true,
     idempotentUpsert: true,
     dryRunPreflight: true,
   };
 }
+
+/**
+ * Jira's default attachment limit on Data Center. Oversized files are skipped
+ * with a report entry rather than failing the item: one 60 MB video should not
+ * stop a 49,063-item migration.
+ */
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Canonical link kinds to Jira link type names.
+ *
+ * Hierarchy is deliberately absent: parent/child is a *field* in Jira
+ * (`parent`), not a link, and the shapes do not correspond -- Jira's hierarchy is
+ * three levels where ADO's is arbitrary. Hierarchy beyond what Jira models is
+ * reported as flattened, per SPEC.md section 11.1.
+ */
+const LINK_KIND_TO_JIRA: Readonly<Record<string, string>> = {
+  related: 'Relates',
+  duplicate: 'Duplicate',
+  blocks: 'Blocks',
+  'blocked-by': 'Blocks',
+  predecessor: 'Blocks',
+  successor: 'Blocks',
+  tests: 'Tests',
+  'tested-by': 'Tests',
+};
+
+/** Kinds where the canonical direction is the reverse of Jira's inward/outward. */
+const REVERSED_KINDS = new Set(['blocked-by', 'predecessor', 'tested-by']);
 
 function clientFromContext(ctx: AdapterContext): IJiraClient {
   const auth =
@@ -89,25 +125,37 @@ function mappingFromContext(ctx: AdapterContext): WorkItemMapping {
   return parsed.mapping;
 }
 
-/** Content this adapter cannot yet write, reported rather than dropped silently. */
+/** Content this adapter genuinely cannot write, reported rather than dropped silently. */
 function droppedContentWarnings(item: CanonicalWorkItem): string[] {
   const warnings: string[] = [];
-  if (item.comments.length > 0) {
-    warnings.push(`dropped ${String(item.comments.length)} comment(s): not yet implemented`);
-  }
-  if (item.attachments.length > 0) {
-    warnings.push(`dropped ${String(item.attachments.length)} attachment(s): not yet implemented`);
-  }
-  if (item.links.length > 0) {
-    warnings.push(`dropped ${String(item.links.length)} link(s): not yet implemented`);
-  }
+
   if (item.revisions.length > 0) {
     warnings.push(
       `dropped ${String(item.revisions.length)} revision(s): Jira's changelog is ` +
         'system-generated and cannot be recreated',
     );
   }
+
+  // Commits, pull requests, builds and branches have no Jira equivalent. They are
+  // the dominant relation in the measured source, so saying so matters.
+  const artifactLinks = item.links.filter(isArtifactLink).length;
+  if (artifactLinks > 0) {
+    warnings.push(
+      `dropped ${String(artifactLinks)} source-control link(s): commits, pull requests ` +
+        'and builds have no Jira equivalent',
+    );
+  }
+
   return warnings;
+}
+
+/** Jira link type for a canonical kind, with the direction Jira expects. */
+export function jiraLinkFor(
+  link: CanonicalLink,
+): { readonly type: string; readonly reversed: boolean } | undefined {
+  const type = LINK_KIND_TO_JIRA[link.kind];
+  if (type === undefined) return undefined;
+  return { type, reversed: REVERSED_KINDS.has(link.kind) };
 }
 
 /**
@@ -178,6 +226,87 @@ export function createJiraWorkItemTarget(
   options: JiraWorkItemTargetOptions = {},
 ): TargetAdapter<CanonicalWorkItem> {
   const clientFor = options.clientFactory ?? clientFromContext;
+
+  /**
+   * Writes comments.
+   *
+   * Jira attributes every comment to the authenticating account, so the original
+   * author and timestamp are prefixed into the body. That is ugly, and it is the
+   * only faithful option without impersonation rights.
+   */
+  async function writeComments(
+    client: IJiraClient,
+    issueKey: string,
+    item: CanonicalWorkItem,
+    warnings: string[],
+  ): Promise<void> {
+    for (const comment of item.comments) {
+      const who = comment.author.uniqueName ?? comment.author.displayName;
+      const when = comment.createdAt.toISOString().slice(0, 10);
+      try {
+        await client.addComment(
+          issueKey,
+          `_Migrated from Azure DevOps — ${who}, ${when}_\n\n${comment.body.value}`,
+        );
+      } catch (error: unknown) {
+        warnings.push(
+          `comment ${comment.sourceId} could not be added: ` +
+            (error instanceof Error ? error.message : String(error)),
+        );
+      }
+    }
+  }
+
+  /**
+   * Uploads attachments, fetching each from the source through the context.
+   *
+   * A failure here never fails the item: the issue already exists, and losing one
+   * file is better than aborting a run and leaving the rest unmigrated.
+   */
+  async function writeAttachments(
+    client: IJiraClient,
+    ctx: AdapterContext,
+    issueKey: string,
+    item: CanonicalWorkItem,
+    warnings: string[],
+  ): Promise<void> {
+    if (item.attachments.length === 0) return;
+
+    if (ctx.fetchAttachment === undefined) {
+      warnings.push(
+        `dropped ${String(item.attachments.length)} attachment(s): the source cannot supply ` +
+          'attachment content in this run',
+      );
+      return;
+    }
+
+    for (const attachment of item.attachments) {
+      if (attachment.sizeBytes !== undefined && attachment.sizeBytes > MAX_ATTACHMENT_BYTES) {
+        warnings.push(
+          `skipped attachment "${attachment.name}" (${String(attachment.sizeBytes)} bytes): ` +
+            `over the ${String(MAX_ATTACHMENT_BYTES)}-byte limit`,
+        );
+        continue;
+      }
+
+      try {
+        const content = await ctx.fetchAttachment(attachment);
+        if (content.bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+          warnings.push(
+            `skipped attachment "${attachment.name}" (${String(content.bytes.byteLength)} bytes): ` +
+              'over the limit',
+          );
+          continue;
+        }
+        await client.addAttachment(issueKey, content.name, content.bytes, content.contentType);
+      } catch (error: unknown) {
+        warnings.push(
+          `attachment "${attachment.name}" could not be migrated: ` +
+            (error instanceof Error ? error.message : String(error)),
+        );
+      }
+    }
+  }
 
   /**
    * Moves an issue into its mapped status.
@@ -329,6 +458,91 @@ export function createJiraWorkItemTarget(
       };
     },
 
+    /**
+     * Creates issue links, once every issue exists.
+     *
+     * A second pass is unavoidable: a link's target may not have been migrated
+     * when its source was, so resolving inline would drop every forward
+     * reference. Unresolvable targets are counted and reported, never silently
+     * dropped -- a link to an item outside the migration scope is a real loss the
+     * operator should see.
+     */
+    async linkPass(
+      ctx: AdapterContext,
+      entries: readonly LinkPassEntry[],
+      resolve: TargetIdResolver,
+    ): Promise<LinkPassResult> {
+      const client = clientFor(ctx);
+      const warnings: string[] = [];
+      let created = 0;
+      let skipped = 0;
+
+      const unmappedKinds = new Set<string>();
+      let outOfScope = 0;
+
+      for (const entry of entries) {
+        for (const link of entry.links) {
+          // Source-control artifacts have no Jira equivalent; already reported
+          // per item by droppedContentWarnings.
+          if (isArtifactLink(link)) {
+            skipped += 1;
+            continue;
+          }
+
+          const jiraLink = jiraLinkFor(link);
+          if (jiraLink === undefined) {
+            // parent/child are a field in Jira, not a link.
+            unmappedKinds.add(link.kind);
+            skipped += 1;
+            continue;
+          }
+
+          const otherKey = resolve(link.target);
+          if (otherKey === undefined) {
+            outOfScope += 1;
+            skipped += 1;
+            continue;
+          }
+
+          const [inward, outward] = jiraLink.reversed
+            ? [otherKey, entry.targetId]
+            : [entry.targetId, otherKey];
+
+          if (ctx.dryRun) {
+            created += 1;
+            continue;
+          }
+
+          try {
+            await client.createIssueLink(jiraLink.type, inward, outward, link.comment);
+            created += 1;
+          } catch (error: unknown) {
+            skipped += 1;
+            warnings.push(
+              `link ${entry.targetId} -> ${otherKey} (${jiraLink.type}) failed: ` +
+                (error instanceof Error ? error.message : String(error)),
+            );
+          }
+        }
+      }
+
+      if (unmappedKinds.size > 0) {
+        warnings.push(
+          `skipped link kinds with no Jira equivalent: ${[...unmappedKinds].sort().join(', ')}. ` +
+            'Parent/child is a field in Jira, not a link, and Jira models three ' +
+            'hierarchy levels where Azure DevOps allows more.',
+        );
+      }
+      if (outOfScope > 0) {
+        warnings.push(
+          `skipped ${String(outOfScope)} link(s) whose target was not migrated; ` +
+            'they point outside the scope of this run.',
+        );
+      }
+
+      return { created, skipped, warnings };
+    },
+
     async upsert(
       ctx: AdapterContext,
       item: CanonicalWorkItem,
@@ -398,6 +612,8 @@ export function createJiraWorkItemTarget(
       const created = await client.createIssue(fields);
       // Created in the workflow's initial status; move it to the mapped one.
       await applyStatus(client, created.key, item, mapping, warnings);
+      await writeComments(client, created.key, item, warnings);
+      await writeAttachments(client, ctx, created.key, item, warnings);
 
       return {
         action: 'created',

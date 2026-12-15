@@ -1,6 +1,8 @@
 import { noCapabilities } from '@clothed-stability/core';
 import type {
   AdapterContext,
+  AttachmentContent,
+  CanonicalAttachment,
   CanonicalWorkItem,
   DomainCapabilities,
   ExtractOptions,
@@ -96,6 +98,37 @@ export function createAdoWorkItemSource(
           warnings: [],
         };
       }
+    },
+
+    /**
+     * Downloads one attachment from Azure DevOps.
+     *
+     * Uses the context's `fetchFn`, which already carries the source credential,
+     * because a target adapter holds only its own and cannot authenticate here.
+     */
+    async openAttachment(
+      ctx: AdapterContext,
+      attachment: CanonicalAttachment,
+    ): Promise<AttachmentContent> {
+      const response = await ctx.fetchFn(attachment.sourceUrl, {
+        headers: {
+          Authorization: `Basic ${Buffer.from(`:${ctx.connection.token}`).toString('base64')}`,
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          `Failed to download attachment "${attachment.name}" ` +
+            `(HTTP ${String(response.status)}) from ${attachment.sourceUrl}`,
+        );
+      }
+
+      const contentType = response.headers.get('content-type') ?? undefined;
+      return {
+        name: attachment.name,
+        ...(contentType !== undefined ? { contentType } : {}),
+        bytes: new Uint8Array(await response.arrayBuffer()),
+      };
     },
 
     extract(ctx: AdapterContext, extractOptions: ExtractOptions): AsyncIterable<CanonicalWorkItem> {
