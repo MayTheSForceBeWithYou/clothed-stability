@@ -155,7 +155,84 @@ See [`test-fixtures/sample-config.json`](test-fixtures/sample-config.json) for t
 }
 ```
 
-`validate` checks both source and target Azure DevOps connections and requires the PAT environment variables referenced by `source.auth.tokenEnvVar` and `target.auth.tokenEnvVar` to be set before running.
+### Configuration version 2
+
+Version 2 defines connection settings once per **system** and has each **domain**
+name a source and a target. This is what lets one run move work items to Jira,
+the wiki to Confluence and repos to GitLab:
+
+```json
+{
+  "version": 2,
+  "systems": {
+    "Azure DevOps Cloud": {
+      "baseUrl": "https://dev.azure.com/your-org",
+      "project": "AIE",
+      "auth": { "type": "pat", "tokenEnvVar": "ADO_SOURCE_PAT" }
+    },
+    "Jira": {
+      "baseUrl": "https://jira.example.army.mil",
+      "deployment": "datacenter",
+      "projectKey": "AIE",
+      "auth": { "type": "bearer", "tokenEnvVar": "JIRA_TOKEN" }
+    }
+  },
+  "domains": {
+    "workItems": { "source": "Azure DevOps Cloud", "target": "Jira" }
+  },
+  "execution": { "dryRun": true, "logLevel": "info", "concurrency": 2 }
+}
+```
+
+- A system **name** is a free-form instance label. `kind` is inferred when the
+  name is one of `Azure DevOps Cloud`, `Azure DevOps Server`, `Jira`,
+  `Confluence`, `GitLab`, and is **required** otherwise — which is how two Azure
+  DevOps organizations are expressed as two systems.
+- `auth` always references a secret: `tokenEnvVar` **or** `tokenFile`, never a
+  literal token. Accepted types are `pat` (Azure DevOps), `bearer` (Jira /
+  Confluence Data Center), `basic` (Jira / Confluence Cloud) and `private-token`
+  (GitLab); the wrong scheme for a kind is rejected at load time.
+- **Version 1 configs keep working unchanged.** They are converted in memory on
+  every load and never rewritten, producing exactly one domain, `workItems`, with
+  the same behaviour as before.
+
+> `migrate` and `bulk-update` still accept version 1 only, and say so clearly if
+> handed a v2 file. They move onto the new loader with the orchestrator.
+
+---
+
+## Inspecting a build
+
+```bash
+ado-migrate plugins list          # adapters compiled into this build
+ado-migrate plugins list --json
+```
+
+Adapters are compiled in, not loaded at runtime, so an air-gapped host has no
+other way to see what a build supports. Config validation errors point here by
+name.
+
+---
+
+## Validating a config
+
+```bash
+ado-migrate validate -c migration-config.json
+ado-migrate validate -c migration-config.json --offline
+```
+
+`validate` works on either config version and on systems of any kind. It runs
+three stages in increasing order of cost:
+
+1. **Config shape and semantics** — unknown system names, a system used for a
+   domain it cannot serve, missing per-kind settings, a source equal to its
+   target. Every message names the path and the allowed values.
+2. **Credential references** — every `tokenEnvVar` is set and every `tokenFile`
+   is readable. Problems are collected and reported together, so four missing
+   variables are reported once rather than four runs apart. Only the credential's
+   *source* is ever logged, never its value.
+3. **Live connections** — skipped entirely with `--offline`.
+
 
 ---
 

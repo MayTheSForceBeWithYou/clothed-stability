@@ -5,10 +5,10 @@ work progresses — each step is checked off only when its verification passes.
 
 | | |
 |---|---|
-| **Current phase** | Phase 1 complete. Next: phase 2 — config v2 and v1 compatibility |
-| **Branch** | `phase1CanonicalModels` |
-| **Started from** | `b004a1e` on `main` |
-| **Status** | Phase 1 complete — all 10 steps done, all 4 exit criteria met (186 tests green, from 108) |
+| **Current phase** | Phase 2 — config v2 and v1 compatibility |
+| **Branch** | `phase2ConfigV2` |
+| **Started from** | `dedf8dd` on `main` |
+| **Status** | Phase 2 complete — all 10 steps done, all 3 exit criteria met (251 tests green, from 186) |
 
 Legend: `[ ]` not started · `[~]` in progress · `[x]` done and verified · `[!]` blocked
 
@@ -38,6 +38,76 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
 | Dominant relation | **ArtifactLink** (1,862 per 200 items) — commits, PRs, builds, branches | Mostly no Jira equivalent. `CanonicalLink` must carry them so they are *reported*, not silently dropped. |
 | Test-management items | **11,731** (18%) as *work item types* | Test Case/Suite/Plan are work items in ADO, blurring the `workItems` / `testPlans` domain boundary. Raised as a new question below. |
 | Hierarchy depth | Epic > Feature > Story/Enabler > Task (4 levels) | Exceeds Jira's standard 3 without Advanced Roadmaps — SPEC §11.1's flattening risk is real here, not theoretical. |
+
+---
+
+## Phase 2
+
+> **Deliverables:** `ConfigV2Schema` (§9.4), two-stage validation (§9.5), every
+> error message in §9.6; v1 detection and in-memory upconversion (§15.2);
+> `ado-migrate plugins list`; `validate` extended to resolve adapters and report
+> capability gaps, with `--offline`.
+>
+> **Exit criteria:** both repo v1 fixtures upconvert to the asserted v2 object;
+> every validation row has a test asserting its message; `plugins list` output
+> matches the registry.
+
+### Steps
+
+- [x] **1. Plan update** — this section.
+- [x] **2. v2 schema** — `ConfigV2Schema` in `packages/core/src/config/`, with the
+      auth discriminated union, systems record and domains record. Verify:
+      typecheck, and the SPEC §9.1 example parses.
+- [x] **3. Normalized shape + kind inference** — `NormalizedConfig`, resolving
+      each system's `kind` from an explicit field or a canonical name.
+- [x] **4. Semantic validation** — registry-aware checks producing every message
+      in §9.6. Verify: one test per row asserting the **message text**.
+- [x] **5. v1 detection and upconversion** — `version` discriminant with a
+      `typeof source` fallback. Verify: both repo fixtures upconvert to the
+      asserted v2 object.
+- [x] **6. Loader dispatch** — `loadConfigFromFile` returns a `NormalizedConfig`
+      for either version, preserving v1 error text.
+- [x] **7. `packages/adapters`** — the registry factory. Empty until phase 3
+      registers the ADO adapters.
+- [x] **8. `plugins list`** — renders `registry.list()` with capabilities, and
+      says so plainly when nothing is registered.
+- [x] **9. `validate` rework** — schema + semantic validation, credential
+      preflight, `--offline`. Existing ADO connection checks preserved.
+- [x] **10. Close out** — full gate, plan updated, PR.
+
+### Phase 2 exit criteria — evidence
+
+| Criterion | Evidence |
+|---|---|
+| Both repo v1 fixtures upconvert to the asserted v2 object | `config-upconvert.test.ts` reads `migration-config.json.example` and `test-fixtures/sample-config.json` from disk and asserts the whole v2 document |
+| Every validation row has a test asserting its message | `config-v2-validation.test.ts` — 14 message tests plus the multi-problem case |
+| `plugins list` output matches the registry | `plugins-command.test.ts` asserts row-per-registration against a populated registry, plus the empty-build rendering |
+
+### Phase 2 deviations from the spec
+
+- **`validate`'s success message changed.** It was
+  `'Source and target Azure DevOps connections are valid'`, which cannot describe
+  a run with four systems of three kinds. Now
+  `'All configured system connections are valid'`, with a per-system line before
+  it. One assertion in `validate-command.test.ts` was updated; the behavioural
+  assertions (a client per checkable system, failure propagates) are unchanged.
+- **Credential preflight now runs before any client is constructed.** The old
+  "fails when PAT env var is missing" test drove that failure through
+  `createAdoClient` throwing. The check is now explicit and earlier, naming the
+  system and the variable and reporting *all* missing credentials at once, so
+  that test asserts the new path and additionally that no client is constructed.
+- **`loadConfigFromFile` detects a v2 document and says so.** Not in the spec.
+  Without it, `migrate -c <v2 file>` reported "source: Required / target:
+  Required" — keys the author deliberately did not write. `migrate` and
+  `bulk-update` move onto the v2 loader in phase 3.
+- **Auth-scheme validation per kind** goes beyond §9.6's table. §10 defines the
+  mapping, and catching it at load time beats a 401 at preflight.
+- **Error-message prefix differs by config version.** v1 keeps its existing
+  unprefixed Zod paths (`source.organizationUrl: Invalid url`) because
+  `config-loader.test.ts` asserts that text and v1 compatibility means not
+  changing it. v2 messages use the `config.`-prefixed form exactly as written in
+  SPEC §9.6, since that is what a reviewer will check against. Each version is
+  internally consistent.
 
 ---
 
