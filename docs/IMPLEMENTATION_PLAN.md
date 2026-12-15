@@ -5,10 +5,10 @@ work progresses — each step is checked off only when its verification passes.
 
 | | |
 |---|---|
-| **Current phase** | Phase 1 complete. Next: phase 2 — config v2 and v1 compatibility |
-| **Branch** | `phase1CanonicalModels` |
-| **Started from** | `b004a1e` on `main` |
-| **Status** | Phase 1 complete — all 10 steps done, all 4 exit criteria met (186 tests green, from 108) |
+| **Current phase** | Phase 2 — config v2 and v1 compatibility |
+| **Branch** | `phase2ConfigV2` |
+| **Started from** | `dedf8dd` on `main` |
+| **Status** | Phase 1 merged (PR #14). Phase 2 in progress. |
 
 Legend: `[ ]` not started · `[~]` in progress · `[x]` done and verified · `[!]` blocked
 
@@ -38,6 +38,51 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
 | Dominant relation | **ArtifactLink** (1,862 per 200 items) — commits, PRs, builds, branches | Mostly no Jira equivalent. `CanonicalLink` must carry them so they are *reported*, not silently dropped. |
 | Test-management items | **11,731** (18%) as *work item types* | Test Case/Suite/Plan are work items in ADO, blurring the `workItems` / `testPlans` domain boundary. Raised as a new question below. |
 | Hierarchy depth | Epic > Feature > Story/Enabler > Task (4 levels) | Exceeds Jira's standard 3 without Advanced Roadmaps — SPEC §11.1's flattening risk is real here, not theoretical. |
+
+---
+
+## Phase 2
+
+> **Deliverables:** `ConfigV2Schema` (§9.4), two-stage validation (§9.5), every
+> error message in §9.6; v1 detection and in-memory upconversion (§15.2);
+> `ado-migrate plugins list`; `validate` extended to resolve adapters and report
+> capability gaps, with `--offline`.
+>
+> **Exit criteria:** both repo v1 fixtures upconvert to the asserted v2 object;
+> every validation row has a test asserting its message; `plugins list` output
+> matches the registry.
+
+### Steps
+
+- [x] **1. Plan update** — this section.
+- [x] **2. v2 schema** — `ConfigV2Schema` in `packages/core/src/config/`, with the
+      auth discriminated union, systems record and domains record. Verify:
+      typecheck, and the SPEC §9.1 example parses.
+- [x] **3. Normalized shape + kind inference** — `NormalizedConfig`, resolving
+      each system's `kind` from an explicit field or a canonical name.
+- [x] **4. Semantic validation** — registry-aware checks producing every message
+      in §9.6. Verify: one test per row asserting the **message text**.
+- [x] **5. v1 detection and upconversion** — `version` discriminant with a
+      `typeof source` fallback. Verify: both repo fixtures upconvert to the
+      asserted v2 object.
+- [x] **6. Loader dispatch** — `loadConfigFromFile` returns a `NormalizedConfig`
+      for either version, preserving v1 error text.
+- [~] **7. `packages/adapters`** — the registry factory. Empty until phase 3
+      registers the ADO adapters.
+- [ ] **8. `plugins list`** — renders `registry.list()` with capabilities, and
+      says so plainly when nothing is registered.
+- [ ] **9. `validate` rework** — schema + semantic validation, credential
+      preflight, `--offline`. Existing ADO connection checks preserved.
+- [ ] **10. Close out** — full gate, plan updated, PR.
+
+### Phase 2 deviations from the spec
+
+- **Error-message prefix differs by config version.** v1 keeps its existing
+  unprefixed Zod paths (`source.organizationUrl: Invalid url`) because
+  `config-loader.test.ts` asserts that text and v1 compatibility means not
+  changing it. v2 messages use the `config.`-prefixed form exactly as written in
+  SPEC §9.6, since that is what a reviewer will check against. Each version is
+  internally consistent.
 
 ---
 
