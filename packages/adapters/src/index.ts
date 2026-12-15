@@ -1,5 +1,6 @@
 import { buildRegistry } from '@clothed-stability/core';
 import { createAdoWorkItemSource, createAdoWorkItemTarget } from '@clothed-stability/ado-client';
+import { createJiraWorkItemTarget } from '@clothed-stability/jira-client';
 import type { AdapterRegistry, RegistrableAdapter } from '@clothed-stability/core';
 
 /**
@@ -21,12 +22,13 @@ import type { AdapterRegistry, RegistrableAdapter } from '@clothed-stability/cor
  * Every adapter compiled into this build.
  *
  * Adapters are stateless: each builds its client from the `AdapterContext` it is
- * given, so one instance serves every configured system of its kind. Jira arrives
- * in phase 5, Confluence in phase 6, GitLab in phase 7.
+ * given, so one instance serves every configured system of its kind. Confluence
+ * arrives in phase 6, GitLab in phase 7.
  */
 export const BUILT_IN_ADAPTERS: readonly RegistrableAdapter[] = [
   createAdoWorkItemSource(),
   createAdoWorkItemTarget(),
+  createJiraWorkItemTarget(),
 ];
 
 export function createRegistry(): AdapterRegistry {

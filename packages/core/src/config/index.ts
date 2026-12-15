@@ -33,3 +33,14 @@ export {
   resolveAllCredentials,
 } from './credentials.js';
 export type { CredentialProblem, CredentialCheckResult } from './credentials.js';
+
+export {
+  WorkItemMappingSchema,
+  CLASSIFICATION_STRATEGIES,
+  parseWorkItemMapping,
+  resolveIssueType,
+  resolveStatus,
+  resolveUser,
+  resolutionFor,
+} from './mapping.js';
+export type { WorkItemMapping, ClassificationStrategy, MappingProblem } from './mapping.js';

@@ -5,10 +5,10 @@ work progresses — each step is checked off only when its verification passes.
 
 | | |
 |---|---|
-| **Current phase** | Phase 4 complete. Next: phase 5 — Jira work-items target |
-| **Branch** | `phase4Journal` |
-| **Started from** | `6933b21` on `main` |
-| **Status** | Phase 4 complete — all 8 steps done, both exit criteria met (396 tests green, from 341) |
+| **Current phase** | Phase 5 complete. Next: extract comments/links/attachments from ADO, then phase 6 |
+| **Branch** | `phase5JiraTarget` |
+| **Started from** | `b8b32d0` on `main` |
+| **Status** | Phase 5 complete — all 8 steps done, exit criteria met (452 tests green, from 396) |
 
 Legend: `[ ]` not started · `[~]` in progress · `[x]` done and verified · `[!]` blocked
 
@@ -38,6 +38,76 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
 | Dominant relation | **ArtifactLink** (1,862 per 200 items) — commits, PRs, builds, branches | Mostly no Jira equivalent. `CanonicalLink` must carry them so they are *reported*, not silently dropped. |
 | Test-management items | **11,731** (18%) as *work item types* | Test Case/Suite/Plan are work items in ADO, blurring the `workItems` / `testPlans` domain boundary. Raised as a new question below. |
 | Hierarchy depth | Epic > Feature > Story/Enabler > Task (4 levels) | Exceeds Jira's standard 3 without Advanced Roadmaps — SPEC §11.1's flattening risk is real here, not theoretical. |
+
+---
+
+## Phase 5
+
+**Q2 is answered: the target is Jira Data Center on DODIN.** That is what
+`docs/JIRA_SETUP_GUIDE.md` assumed, so its mapping tables (§5.2, §5.3) are
+directly usable and its API surface notes (§7) describe the endpoints to build.
+
+> **Deliverables:** Jira client with `bearer` and `basic` auth;
+> `JiraWorkItemTargetAdapter` with type/state mapping and transition-path
+> resolution; passes the `workItems` target contract.
+>
+> **Exit criteria:** contract suite green; a dry run against fixtures reports a
+> complete, correct plan; capability gaps surface in the report.
+
+### The constraint that shapes this phase
+
+**Jira cannot create an issue in an arbitrary status.** The adapter must create
+in the workflow's initial status and then *transition* the issue
+(`POST /rest/api/2/issue/{key}/transitions`). Transition paths are therefore
+resolved at **preflight**, so a status the workflow cannot reach is reported
+before the run writes anything -- rather than discovered on item 4,000 of 49,063.
+
+### Steps
+
+- [x] **1. Plan update** — this section.
+- [x] **2. `packages/jira-client`** — Data Center REST v2 client: server info,
+      project and create-meta, create/update/get issue, transitions. `bearer`
+      (DC PAT) and `basic` auth. Verify: fixture-driven tests per endpoint.
+- [x] **3. Typed `mapping` config** — the per-domain `mapping` block is currently
+      an opaque record; type it per §9.3 (types, states, fields, area/iteration
+      strategy, users, `onUnmapped*`). Verify: validation messages for an
+      unmapped type and state.
+- [x] **4. Mapping layer** — ADO type to Jira issue type, ADO state to Jira
+      status, area path to component, iteration to label/sprint, user mapping.
+- [x] **5. `JiraWorkItemTargetAdapter`** — create, transition to the mapped
+      status, update on re-run, dry-run. Verify: passes
+      `runWorkItemTargetContract`.
+- [x] **6. Preflight** — `serverInfo` deployment check, project and issue types
+      present, **transition paths resolved per mapped status**. Verify: an
+      unreachable status fails preflight naming it.
+- [x] **7. Register and wire** — add to `packages/adapters`; ADO to Jira passes
+      config validation and `plugins list`.
+- [x] **8. Close out** — full gate, plan updated, PR.
+
+### Phase 5 exit criteria — evidence
+
+| Criterion | Evidence |
+|---|---|
+| Contract suite green | `work-item-target.test.ts` runs `runWorkItemTargetContract` against the Jira target unmodified |
+| A dry run reports a complete, correct plan | Contract asserts `would-create`/`would-update` with zero mutating requests; Jira-specific tests assert the issue type and fields that *would* be written |
+| Capability gaps surface in the report | The target declares `comments`/`attachments`/`links`/`history` false and emits a warning per dropped item; the orchestrator collects them into `degradations` |
+
+### Phase 5 deviations from the spec
+
+- **Jira Cloud is not implemented.** The spec asks for "DC v2 and Cloud v3
+  request shapes" and fixtures for both. With Q2 answered as Data Center,
+  building a Cloud path means an untested Atlassian Document Format converter and
+  a second identity model (`accountId`) for a deployment that may never be used.
+  `deployment: "cloud"` therefore **fails at preflight with a clear message**
+  rather than half-working. The `deployment` switch and the `basic` auth scheme
+  stay, so the seam is ready if Cloud ever becomes real.
+- **Comments, attachments, links and history are not written yet.** This is a
+  sequencing problem in the spec, not a shortcut: the **ADO source adapter does
+  not extract them** (phase 3 declared those capabilities false), so a Jira target
+  that writes them would have nothing to feed it and no way to test the real
+  pipeline. Source extraction has to come first. The Jira target declares those
+  capabilities `false` and reports dropped content, exactly as the ADO target
+  does. **Named as the next piece of work after this phase.**
 
 ---
 

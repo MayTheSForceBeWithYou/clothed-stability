@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@clothed-stability/ado-client": "workspace:*",
-    "@clothed-stability/core": "workspace:*"
+    "@clothed-stability/core": "workspace:*",
+    "@clothed-stability/jira-client": "workspace:*"
   }
 }

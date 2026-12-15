@@ -202,6 +202,9 @@ importers:
       '@clothed-stability/core':
         specifier: workspace:*
         version: link:../core
+      '@clothed-stability/jira-client':
+        specifier: workspace:*
+        version: link:../jira-client
     devDependencies:
       typescript:
         specifier: '*'
@@ -287,6 +290,22 @@ importers:
       zod:
         specifier: ^3.24.2
         version: 3.25.76
+    devDependencies:
+      typescript:
+        specifier: '*'
+        version: 5.9.3
+      vitest:
+        specifier: '*'
+        version: 3.2.4(@types/node@25.5.2)(supports-color@7.2.0)
+
+  packages/jira-client:
+    dependencies:
+      '@clothed-stability/core':
+        specifier: workspace:*
+        version: link:../core
+      '@clothed-stability/utils':
+        specifier: workspace:*
+        version: link:../utils
     devDependencies:
       typescript:
         specifier: '*'
