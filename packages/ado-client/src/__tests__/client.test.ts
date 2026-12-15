@@ -271,7 +271,17 @@ describe('AdoClient', () => {
 
     it('handles multi-batch (>200 IDs)', async () => {
       const ids = Array.from({ length: 250 }, (_, i) => i + 1);
-      const makeDetail = (id: number): { id: number; fields: { 'System.Id': number; 'System.Title': string; 'System.WorkItemType': string; 'System.State': string } } => ({
+      const makeDetail = (
+        id: number,
+      ): {
+        id: number;
+        fields: {
+          'System.Id': number;
+          'System.Title': string;
+          'System.WorkItemType': string;
+          'System.State': string;
+        };
+      } => ({
         id,
         fields: {
           'System.Id': id,
@@ -284,8 +294,18 @@ describe('AdoClient', () => {
       const batch2 = ids.slice(200).map(makeDetail);
       const fetchMock = vi
         .fn()
-        .mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.resolve({ value: batch1 }), text: () => Promise.resolve('') })
-        .mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.resolve({ value: batch2 }), text: () => Promise.resolve('') });
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ value: batch1 }),
+          text: () => Promise.resolve(''),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ value: batch2 }),
+          text: () => Promise.resolve(''),
+        });
 
       const client = new AdoClient({
         ...options,
@@ -324,8 +344,16 @@ describe('AdoClient', () => {
       expect(init.method).toBe('PATCH');
       expect(init.headers).toMatchObject({ 'Content-Type': 'application/json-patch+json' });
 
-      const body = JSON.parse(init.body as string) as Array<{ op: string; path: string; value: unknown }>;
-      expect(body).toContainEqual({ op: 'add', path: '/fields/System.Title', value: 'Updated title' });
+      const body = JSON.parse(init.body as string) as Array<{
+        op: string;
+        path: string;
+        value: unknown;
+      }>;
+      expect(body).toContainEqual({
+        op: 'add',
+        path: '/fields/System.Title',
+        value: 'Updated title',
+      });
       expect(body).toContainEqual({ op: 'add', path: '/fields/System.Tags', value: null });
     });
   });
@@ -350,8 +378,16 @@ describe('AdoClient', () => {
       expect(init.method).toBe('POST');
       expect(init.headers).toMatchObject({ 'Content-Type': 'application/json-patch+json' });
 
-      const body = JSON.parse(init.body as string) as Array<{ op: string; path: string; value: unknown }>;
-      expect(body[0]).toMatchObject({ op: 'add', path: '/fields/System.Title', value: 'Fix the bug' });
+      const body = JSON.parse(init.body as string) as Array<{
+        op: string;
+        path: string;
+        value: unknown;
+      }>;
+      expect(body[0]).toMatchObject({
+        op: 'add',
+        path: '/fields/System.Title',
+        value: 'Fix the bug',
+      });
     });
   });
 

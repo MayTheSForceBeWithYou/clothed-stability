@@ -66,9 +66,7 @@ describe('parseBulkUpdateSpec', () => {
   });
 
   it('rejects empty project string', () => {
-    expect(() =>
-      parseBulkUpdateSpec({ ...validBase, project: '' }),
-    ).toThrow();
+    expect(() => parseBulkUpdateSpec({ ...validBase, project: '' })).toThrow();
   });
 
   it('rejects batchSize of 0', () => {

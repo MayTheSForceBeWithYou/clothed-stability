@@ -32,8 +32,29 @@ export type AuthConfig = z.infer<typeof MigrationAuthSchema>;
 export type OrgConfig = z.infer<typeof MigrationEndpointSchema>;
 export type MigrationConfig = z.infer<typeof MigrationConfigSchema>;
 
+/**
+ * Renders a Zod issue list as one readable line per problem.
+ *
+ * Without this, a config error reaches the CLI as a JSON dump of the raw issue
+ * objects, which is unreadable for the person who mistyped a field.
+ */
+function formatIssues(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => {
+      const path = issue.path.length > 0 ? issue.path.join('.') : '(root)';
+      return `  - ${path}: ${issue.message}`;
+    })
+    .join('\n');
+}
+
 export function parseMigrationConfig(raw: unknown): MigrationConfig {
-  return MigrationConfigSchema.parse(raw);
+  const result = MigrationConfigSchema.safeParse(raw);
+  if (!result.success) {
+    throw new Error(`Invalid migration config:\n${formatIssues(result.error)}`, {
+      cause: result.error,
+    });
+  }
+  return result.data;
 }
 
 export function resolveAuth(auth: AuthConfig): string {

@@ -1,4 +1,4 @@
-import { writeFile } from 'fs/promises';
+import { writeFile } from 'node:fs/promises';
 import type { Logger } from '@clothed-stability/utils';
 import type { BulkUpdateSpec } from './spec.js';
 import type { UpdateResult, BulkUpdateReport, BulkUpdateSummary } from './types.js';

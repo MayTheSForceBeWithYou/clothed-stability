@@ -3,3 +3,8 @@ dist/
 coverage/
 *.tsbuildinfo
 migration-config.json
+
+# Run artifacts
+bulk-update-report.json
+migration-report.json
+output/

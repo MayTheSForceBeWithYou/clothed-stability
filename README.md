@@ -9,32 +9,33 @@ A Node.js CLI tool for migrating Azure DevOps projects between organizations —
 ```
 /packages
   /core          – shared domain types, config schema, config loader (Zod)
-  /ado-client    – Azure DevOps REST API wrapper (placeholder, typed interface)
-  /migrators     – migration implementations (placeholder)
-  /cli           – CLI entrypoint (Commander: migrate / validate / dry-run)
-  /utils         – shared utilities: structured logging (pino), retry/throttle
+  /ado-client    – Azure DevOps REST API wrapper (all ADO calls live here)
+  /migrators     – migration implementations (work items; more to come)
+  /bulk-updater  – in-place bulk edits of work items (plan/execute/report)
+  /cli           – CLI entrypoint (migrate / validate / dry-run / bulk-update)
+  /utils         – shared utilities: logging (pino), retry/throttle, concurrency
 
 /test-fixtures   – sample JSON data for tests
 /docs            – architecture and planning docs
 /.github
-  /workflows     – CI (install → build → lint → test)
+  /workflows     – CI (install → build → typecheck → lint → format → test)
 ```
 
 ---
 
 ## Tech Stack
 
-| Concern       | Library / Tool              |
-|---------------|-----------------------------|
-| Language      | TypeScript (strict mode)    |
-| Runtime       | Node.js ≥ 20                |
-| Package mgr   | pnpm workspaces             |
-| Testing       | Vitest                      |
-| Schema        | Zod                         |
-| Logging       | pino                        |
-| CLI           | Commander                   |
-| Linting       | ESLint (typescript-eslint)  |
-| Formatting    | Prettier                    |
+| Concern     | Library / Tool             |
+| ----------- | -------------------------- |
+| Language    | TypeScript (strict mode)   |
+| Runtime     | Node.js ≥ 20               |
+| Package mgr | pnpm workspaces            |
+| Testing     | Vitest                     |
+| Schema      | Zod                        |
+| Logging     | pino                       |
+| CLI         | Commander                  |
+| Linting     | ESLint (typescript-eslint) |
+| Formatting  | Prettier                   |
 
 ---
 
@@ -43,7 +44,8 @@ A Node.js CLI tool for migrating Azure DevOps projects between organizations —
 ### Prerequisites
 
 - Node.js ≥ 20
-- pnpm ≥ 9 (`npm install -g pnpm`)
+- pnpm ≥ 10 — the exact version is pinned in `packageManager`, so Corepack or
+  pnpm itself will select it automatically
 
 ### Install Dependencies
 
@@ -69,6 +71,23 @@ pnpm test
 pnpm lint
 ```
 
+### Typecheck (includes test files)
+
+```bash
+pnpm typecheck
+```
+
+### Formatting
+
+```bash
+pnpm format:check   # verify
+pnpm format         # rewrite
+```
+
+CI runs build, typecheck, lint, format check, and tests. `pnpm test` builds
+first, because each package's tests import its siblings by package name and
+those resolve to `dist/`.
+
 ### Run the CLI
 
 ```bash
@@ -89,11 +108,19 @@ Options:
   -h, --help      display help for command
 
 Commands:
-  migrate         Run the full migration from source to target Azure DevOps organization
-  validate        Validate a migration config file without running a migration
-  dry-run         Preview what a migration would do without making any changes
-  help [command]  display help for command
+  migrate [options]      Run the full migration from source to target Azure
+                         DevOps organization
+  validate [options]     Validate a migration config file without running a
+                         migration
+  dry-run [options]      Preview what a migration would do without making any
+                         changes
+  bulk-update [options]  Bulk update work items in place within an Azure DevOps
+                         project
+  help [command]         display help for command
 ```
+
+> `dry-run` is currently a stub that logs "not implemented". Use
+> `migrate --dry-run` for a no-write preview.
 
 ---
 
@@ -176,12 +203,23 @@ Create a JSON spec file describing what to select and what to change:
 
 **Operations:** At least one operation must be specified. Supported operations:
 
-| Operation     | Description |
-|---------------|-------------|
-| `setFields`   | Set field values (only applies if current value differs) |
-| `clearFields` | Set fields to `null` (only applies if currently non-null) |
+| Operation     | Description                                                 |
+| ------------- | ----------------------------------------------------------- |
+| `setFields`   | Set field values                                            |
+| `clearFields` | Set fields to `null`                                        |
 | `addTags`     | Add tags (skipped if tag already present, case-insensitive) |
-| `removeTags`  | Remove tags (skipped if tag not present, case-insensitive) |
+| `removeTags`  | Remove tags (skipped if tag not present, case-insensitive)  |
+
+> **Known defect — `setFields` / `clearFields` no-op detection does not work for
+> ADO reference names.** The planner compares each key against the in-memory
+> `WorkItem` (`title`, `state`, `description`, …), not against ADO reference
+> names (`System.Description`, …). So `setFields` is always written even when the
+> value is unchanged, and **`clearFields` entries using reference names are
+> silently dropped and never applied**. Tag operations are unaffected. Fixing
+> this needs the field-mapping layer from the source/target plugin design, so it
+> is tracked there rather than patched twice.
+> See `packages/bulk-updater/src/planner.ts` and
+> `packages/ado-client/src/client.ts` (`mapFields`).
 
 ### Safety Notes
 
@@ -225,6 +263,9 @@ node packages/cli/dist/index.js bulk-update \
 - No attachment handling
 - Single-project only (no cross-project updates)
 - Tags are stored as a semicolon-delimited string; ordering may change after update
+- `batchSize` is applied as a **concurrency limit**, not a request batch size
+- A dry-run report counts previewed items under `totalUpdated`; nothing is written
+- `clearFields` with ADO reference names is dropped — see the defect note above
 
 ---
 
@@ -248,4 +289,5 @@ See [`docs/architecture.md`](docs/architecture.md) for the full system design, d
 - Explicit return types on all exported functions
 - All API calls must go through `@clothed-stability/ado-client`
 - No business logic in the `cli` package
-- Use dependency injection where practical
+- Use dependency injection where practical — depend on `IAdoClient`, not `AdoClient`
+- Never log a whole config object; log an explicit, redacted projection

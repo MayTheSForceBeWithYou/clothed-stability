@@ -29,6 +29,9 @@ export interface CreateAdoClientOptions {
  * All ADO API interactions must go through this interface.
  */
 export interface IAdoClient {
+  /** Performs a cheap authenticated request to confirm the endpoint and credentials work */
+  validateConnection(): Promise<void>;
+
   listProjects(): Promise<Project[]>;
   getWorkItem(projectName: string, id: number): Promise<WorkItem>;
   getWorkItemsByIds(projectName: string, ids: number[]): Promise<WorkItem[]>;

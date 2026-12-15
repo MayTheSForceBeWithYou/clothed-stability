@@ -11,6 +11,25 @@ import type { MigrationConfig } from './config.js';
  */
 export function loadConfigFromFile(filePath: string): MigrationConfig {
   const absolutePath = resolve(filePath);
-  const raw: unknown = JSON.parse(readFileSync(absolutePath, 'utf-8'));
-  return parseMigrationConfig(raw);
+
+  let contents: string;
+  try {
+    contents = readFileSync(absolutePath, 'utf-8');
+  } catch (error: unknown) {
+    throw new Error(`Cannot read config file "${absolutePath}"`, { cause: error });
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(contents);
+  } catch (error: unknown) {
+    throw new Error(`Config file "${absolutePath}" is not valid JSON`, { cause: error });
+  }
+
+  try {
+    return parseMigrationConfig(raw);
+  } catch (error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`${detail}\n  (in ${absolutePath})`, { cause: error });
+  }
 }

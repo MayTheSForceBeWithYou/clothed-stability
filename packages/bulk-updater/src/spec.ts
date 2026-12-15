@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { readFileSync } from 'fs';
+import { readFileSync } from 'node:fs';
 
 export const BulkUpdateSpecSchema = z.object({
   project: z.string().min(1),

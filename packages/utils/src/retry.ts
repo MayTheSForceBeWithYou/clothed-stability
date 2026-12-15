@@ -20,7 +20,12 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function computeDelay(attempt: number, baseDelayMs: number, maxDelayMs: number, jitter: number): number {
+function computeDelay(
+  attempt: number,
+  baseDelayMs: number,
+  maxDelayMs: number,
+  jitter: number,
+): number {
   const exponential = baseDelayMs * Math.pow(2, attempt - 1);
   const capped = Math.min(exponential, maxDelayMs);
   const jitterAmount = capped * jitter * Math.random();

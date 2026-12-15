@@ -69,10 +69,7 @@ async function readResponseBody(response: Response): Promise<string | undefined>
 function mapFields(item: AdoWorkItemDetail): WorkItem {
   const f = item.fields;
   const assignedTo = f['System.AssignedTo'];
-  const assignedToStr =
-    typeof assignedTo === 'object'
-      ? assignedTo.displayName
-      : assignedTo;
+  const assignedToStr = typeof assignedTo === 'object' ? assignedTo.displayName : assignedTo;
 
   const tagsRaw = f['System.Tags'];
   const tags = tagsRaw
@@ -113,18 +110,21 @@ export class AdoClient implements IAdoClient {
     this.organizationUrl = ensureTrailingSlash(options.organizationUrl);
     this.authorizationHeader = `Basic ${Buffer.from(`:${options.pat}`).toString('base64')}`;
 
-    this.logger.info(
-      { organizationUrl: this.organizationUrl },
-      'AdoClient initialized',
-    );
+    this.logger.debug({ organizationUrl: this.organizationUrl }, 'AdoClient initialized');
   }
 
   async validateConnection(): Promise<void> {
-    await this.request<AdoListResponse<Project>>('GET', `_apis/projects?$top=1&api-version=${API_VERSION}`);
+    await this.request<AdoListResponse<Project>>(
+      'GET',
+      `_apis/projects?$top=1&api-version=${API_VERSION}`,
+    );
   }
 
   async listProjects(): Promise<Project[]> {
-    const response = await this.request<AdoListResponse<Project>>('GET', `_apis/projects?api-version=${API_VERSION}`);
+    const response = await this.request<AdoListResponse<Project>>(
+      'GET',
+      `_apis/projects?api-version=${API_VERSION}`,
+    );
     return response.value;
   }
 
@@ -260,7 +260,7 @@ export class AdoClient implements IAdoClient {
       throw new Error(`Network error during ${method} ${url}: ${formatErrorMessage(error)}`);
     }
 
-    this.logger.info({ method, url, status: response.status }, 'Azure DevOps request completed');
+    this.logger.debug({ method, url, status: response.status }, 'Azure DevOps request completed');
 
     if (!response.ok) {
       const responseBody = await readResponseBody(response);

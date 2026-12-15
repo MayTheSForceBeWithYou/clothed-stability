@@ -88,34 +88,24 @@ describe('migrate command config integration', () => {
         }),
       ).resolves.toBe(program);
 
+      // The whole config object must never be logged: it is the one place a
+      // literal credential would land in the log stream if the schema ever
+      // grows an inline secret field.
       expect(info).toHaveBeenCalledWith(
         {
-          config: {
-            source: {
-              organizationUrl: 'https://dev.azure.com/example-source',
-              project: 'SourceProject',
-              auth: {
-                type: 'pat',
-                tokenEnvVar: 'ADO_SOURCE_PAT',
-              },
-            },
-            target: {
-              organizationUrl: 'https://dev.azure.com/example-target',
-              project: 'TargetProject',
-              auth: {
-                type: 'pat',
-                tokenEnvVar: 'ADO_TARGET_PAT',
-              },
-            },
-            execution: {
-              dryRun: false,
-              logLevel: 'info',
-              concurrency: 1,
-            },
-          },
+          sourceOrganizationUrl: 'https://dev.azure.com/example-source',
+          sourceProject: 'SourceProject',
+          targetOrganizationUrl: 'https://dev.azure.com/example-target',
+          targetProject: 'TargetProject',
+          concurrency: 1,
         },
         'Loaded and validated migration config',
       );
+
+      for (const [payload] of info.mock.calls) {
+        expect(payload).not.toHaveProperty('config');
+        expect(JSON.stringify(payload ?? {})).not.toContain('tokenEnvVar');
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

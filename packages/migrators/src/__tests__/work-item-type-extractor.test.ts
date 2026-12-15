@@ -12,6 +12,7 @@ describe('WorkItemTypeExtractor', () => {
     ]);
 
     const adoClient: IAdoClient = {
+      validateConnection: vi.fn<IAdoClient['validateConnection']>(),
       listProjects: vi.fn<IAdoClient['listProjects']>(),
       getWorkItem: vi.fn<IAdoClient['getWorkItem']>(),
       getWorkItemsByIds: vi.fn<IAdoClient['getWorkItemsByIds']>(),

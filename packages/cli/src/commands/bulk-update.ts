@@ -83,7 +83,7 @@ export function registerBulkUpdateCommand(program: Command): void {
         logger.info({ path: options.report }, 'Report written');
 
         if (report.summary.totalFailed > 0) {
-          process.exit(1);
+          process.exitCode = 1;
         }
       },
     );

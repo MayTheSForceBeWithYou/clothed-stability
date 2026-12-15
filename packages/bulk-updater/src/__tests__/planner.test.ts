@@ -40,7 +40,9 @@ describe('planUpdates', () => {
     const item = makeItem({ state: 'Done' });
     const [plan] = planUpdates(
       [item],
-      makeSpec({ options: { dryRun: true, skipClosedItems: false, continueOnError: true, batchSize: 25 } }),
+      makeSpec({
+        options: { dryRun: true, skipClosedItems: false, continueOnError: true, batchSize: 25 },
+      }),
     );
     expect(plan?.status).toBe('planned');
   });
