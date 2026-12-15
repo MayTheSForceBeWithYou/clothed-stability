@@ -16,7 +16,8 @@ const { info, warn, error, runMigration, writeRunReport, printRunSummary, create
     warn: vi.fn(),
     error: vi.fn(),
     runMigration: vi.fn(),
-    writeRunReport: vi.fn(() => Promise.resolve()),
+    // Declared with its real signature so `mock.calls[n][1]` is typed as the path.
+    writeRunReport: vi.fn((_report: unknown, _path: string) => Promise.resolve()),
     printRunSummary: vi.fn(),
     createAdoClient: vi.fn(),
   }));
