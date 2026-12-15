@@ -55,23 +55,23 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
 
 ### Steps
 
-- [~] **1. Plan document** — this file, committed first so progress is reviewable.
-- [ ] **2. Names and run status** — `DOMAIN_NAMES`, `SYSTEM_KINDS`, `RunItemStatus`
+- [x] **1. Plan document** — this file, committed first so progress is reviewable.
+- [x] **2. Names and run status** — `DOMAIN_NAMES`, `SYSTEM_KINDS`, `RunItemStatus`
       in `packages/core/src/canonical/`. Verify: exported, typecheck clean.
-- [ ] **3. Shared canonical primitives** — `CanonicalRef`, `RichText`,
+- [x] **3. Shared canonical primitives** — `CanonicalRef`, `RichText`,
       `CanonicalUser`, `CanonicalAttachment`, `CanonicalComment`, `CanonicalLink`,
       `CanonicalRevision`, `CanonicalEntity`. Verify: typecheck + unit tests for
       the helpers.
-- [ ] **4. Per-domain canonical models** — `CanonicalWorkItem` complete; the other
+- [x] **4. Per-domain canonical models** — `CanonicalWorkItem` complete; the other
       five typed per §8.2. Verify: typecheck.
-- [ ] **5. Adapter interfaces** — `AdapterContext`, `PreflightReport`,
+- [x] **5. Adapter interfaces** — `AdapterContext`, `PreflightReport`,
       `SourceAdapter`, `TargetAdapter`, `DomainCapabilities`, `UpsertOutcome`,
       `ExtractOptions`. Verify: a stub adapter compiles against them.
-- [ ] **6. Registry** — `buildRegistry`, `getSource`/`getTarget`/`list`/
+- [x] **6. Registry** — `buildRegistry`, `getSource`/`getTarget`/`list`/
       `kindsSupporting`. Verify: **resolves a registered stub adapter** (exit
       criterion 1); duplicate registration rejected; unknown lookups return
       `undefined`.
-- [ ] **7. `WorkItem` → `AdoWorkItem`** — moved into `ado-client` carrying the raw
+- [~] **7. `WorkItem` → `AdoWorkItem`** — moved into `ado-client` carrying the raw
       ADO `fields` bag; `core` re-exports a deprecated alias. Verify: existing 108
       tests pass unchanged (exit criterion 3).
 - [ ] **8. L11 fix** — planner compares ADO reference names against the raw
@@ -86,8 +86,21 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
 
 ### Deviations from the spec
 
-None yet. Anything that turns up goes here with its reasoning, so SPEC.md and the
-code never silently disagree.
+- **`core` now depends on `@clothed-stability/utils`** (steps 2-6).
+  `AdapterContext` carries a pino `Logger`, which lives in `utils`. The
+  dependency is acyclic (`utils` depends only on pino) and `utils` is not a
+  system client, so SPEC.md section 5's layering rule is intact. The alternative
+  -- redeclaring a structural logger type in `core` -- would mean two `Logger`
+  types in one codebase. `docs/architecture.md` needs its graph updated at
+  close-out.
+- **`RegistrableAdapter` is `SourceAdapter<unknown> | TargetAdapter<unknown>`**,
+  not the `never`-parameterised form first tried. With `never`, every adapter
+  package would need a cast to register. `extract` returns its type parameter
+  (covariant) and `upsert` takes it as a method parameter (bivariant under
+  TypeScript's method rules), so concrete adapters are assignable to the
+  `unknown` form and the concrete type is restored by the type argument on
+  `getSource` / `getTarget`. Verified: the registry tests register
+  `SourceAdapter<CanonicalWorkItem>` with no cast.
 
 ### New questions raised during implementation
 
