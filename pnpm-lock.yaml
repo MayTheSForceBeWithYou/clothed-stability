@@ -194,6 +194,19 @@ importers:
         specifier: ^3.1.1
         version: 3.2.4(@types/node@25.5.2)(supports-color@7.2.0)
 
+  packages/adapters:
+    dependencies:
+      '@clothed-stability/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      typescript:
+        specifier: '*'
+        version: 5.9.3
+      vitest:
+        specifier: '*'
+        version: 3.2.4(@types/node@25.5.2)(supports-color@7.2.0)
+
   packages/ado-client:
     dependencies:
       '@clothed-stability/core':
@@ -234,6 +247,9 @@ importers:
 
   packages/cli:
     dependencies:
+      '@clothed-stability/adapters':
+        specifier: workspace:*
+        version: link:../adapters
       '@clothed-stability/ado-client':
         specifier: workspace:*
         version: link:../ado-client

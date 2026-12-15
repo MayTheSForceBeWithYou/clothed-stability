@@ -1,0 +1,27 @@
+{
+  "name": "@clothed-stability/adapters",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Built-in adapter registration: the one module that imports every system client",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "clean": "rm -rf dist"
+  },
+  "devDependencies": {
+    "typescript": "*",
+    "vitest": "*"
+  },
+  "dependencies": {
+    "@clothed-stability/core": "workspace:*"
+  }
+}

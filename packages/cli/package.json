@@ -24,6 +24,7 @@
     "vitest": "*"
   },
   "dependencies": {
+    "@clothed-stability/adapters": "workspace:*",
     "@clothed-stability/ado-client": "workspace:*",
     "@clothed-stability/bulk-updater": "workspace:*",
     "@clothed-stability/core": "workspace:*",

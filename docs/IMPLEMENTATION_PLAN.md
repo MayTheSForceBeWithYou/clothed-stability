@@ -8,7 +8,7 @@ work progresses — each step is checked off only when its verification passes.
 | **Current phase** | Phase 2 — config v2 and v1 compatibility |
 | **Branch** | `phase2ConfigV2` |
 | **Started from** | `dedf8dd` on `main` |
-| **Status** | Phase 1 merged (PR #14). Phase 2 in progress. |
+| **Status** | Phase 2 complete — all 10 steps done, all 3 exit criteria met (251 tests green, from 186) |
 
 Legend: `[ ]` not started · `[~]` in progress · `[x]` done and verified · `[!]` blocked
 
@@ -67,16 +67,41 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
       asserted v2 object.
 - [x] **6. Loader dispatch** — `loadConfigFromFile` returns a `NormalizedConfig`
       for either version, preserving v1 error text.
-- [~] **7. `packages/adapters`** — the registry factory. Empty until phase 3
+- [x] **7. `packages/adapters`** — the registry factory. Empty until phase 3
       registers the ADO adapters.
-- [ ] **8. `plugins list`** — renders `registry.list()` with capabilities, and
+- [x] **8. `plugins list`** — renders `registry.list()` with capabilities, and
       says so plainly when nothing is registered.
-- [ ] **9. `validate` rework** — schema + semantic validation, credential
+- [x] **9. `validate` rework** — schema + semantic validation, credential
       preflight, `--offline`. Existing ADO connection checks preserved.
-- [ ] **10. Close out** — full gate, plan updated, PR.
+- [x] **10. Close out** — full gate, plan updated, PR.
+
+### Phase 2 exit criteria — evidence
+
+| Criterion | Evidence |
+|---|---|
+| Both repo v1 fixtures upconvert to the asserted v2 object | `config-upconvert.test.ts` reads `migration-config.json.example` and `test-fixtures/sample-config.json` from disk and asserts the whole v2 document |
+| Every validation row has a test asserting its message | `config-v2-validation.test.ts` — 14 message tests plus the multi-problem case |
+| `plugins list` output matches the registry | `plugins-command.test.ts` asserts row-per-registration against a populated registry, plus the empty-build rendering |
 
 ### Phase 2 deviations from the spec
 
+- **`validate`'s success message changed.** It was
+  `'Source and target Azure DevOps connections are valid'`, which cannot describe
+  a run with four systems of three kinds. Now
+  `'All configured system connections are valid'`, with a per-system line before
+  it. One assertion in `validate-command.test.ts` was updated; the behavioural
+  assertions (a client per checkable system, failure propagates) are unchanged.
+- **Credential preflight now runs before any client is constructed.** The old
+  "fails when PAT env var is missing" test drove that failure through
+  `createAdoClient` throwing. The check is now explicit and earlier, naming the
+  system and the variable and reporting *all* missing credentials at once, so
+  that test asserts the new path and additionally that no client is constructed.
+- **`loadConfigFromFile` detects a v2 document and says so.** Not in the spec.
+  Without it, `migrate -c <v2 file>` reported "source: Required / target:
+  Required" — keys the author deliberately did not write. `migrate` and
+  `bulk-update` move onto the v2 loader in phase 3.
+- **Auth-scheme validation per kind** goes beyond §9.6's table. §10 defines the
+  mapping, and catching it at load time beats a 401 at preflight.
 - **Error-message prefix differs by config version.** v1 keeps its existing
   unprefixed Zod paths (`source.organizationUrl: Invalid url`) because
   `config-loader.test.ts` asserts that text and v1 compatibility means not

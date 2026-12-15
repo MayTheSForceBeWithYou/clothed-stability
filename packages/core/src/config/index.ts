@@ -26,3 +26,10 @@ export type { ConfigVersion } from './upconvert.js';
 
 export { parseConfig, loadConfig } from './load.js';
 export type { LoadOptions, LoadResult } from './load.js';
+
+export {
+  describeCredentialSource,
+  resolveCredential,
+  resolveAllCredentials,
+} from './credentials.js';
+export type { CredentialProblem, CredentialCheckResult } from './credentials.js';

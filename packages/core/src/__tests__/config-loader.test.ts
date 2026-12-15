@@ -85,3 +85,20 @@ describe('loadConfigFromFile', () => {
     }
   });
 });
+
+describe('loadConfigFromFile with a v2 document', () => {
+  it('says the version is unsupported rather than reporting missing v1 keys', () => {
+    const filePath = write('v2.json', JSON.stringify({ version: 2, systems: {}, domains: {} }));
+
+    let message = '';
+    try {
+      loadConfigFromFile(filePath);
+    } catch (error: unknown) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+
+    expect(message).toContain('is version 2, which this command does not support yet');
+    // The old failure mode complained about keys the author never wrote.
+    expect(message).not.toContain('source: Required');
+  });
+});
