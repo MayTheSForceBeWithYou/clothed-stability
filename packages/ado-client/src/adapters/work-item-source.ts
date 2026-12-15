@@ -1,0 +1,135 @@
+import { noCapabilities } from '@clothed-stability/core';
+import type {
+  AdapterContext,
+  CanonicalWorkItem,
+  DomainCapabilities,
+  ExtractOptions,
+  PreflightReport,
+  SourceAdapter,
+} from '@clothed-stability/core';
+import type { IAdoClient } from '../types.js';
+import { toCanonicalWorkItem } from './mapping.js';
+import { clientFromContext, projectFromContext } from './context.js';
+
+/**
+ * Azure DevOps work-item source adapter.
+ *
+ * Extraction walks the work item id space in chunks and yields as it goes, rather
+ * than running one project-wide WIQL query and materialising everything. At the
+ * measured source size -- 64,455 items -- the single-query approach cannot work:
+ * ADO caps WIQL result sets, and nothing can be written until the whole query
+ * returns.
+ */
+
+/** Ids requested per WIQL page. ADO's detail batch endpoint caps at 200. */
+const ID_CHUNK_SIZE = 200;
+
+export interface AdoWorkItemSourceOptions {
+  /** Overridable for tests; production should leave the default. */
+  readonly chunkSize?: number;
+  /**
+   * Test seam. Production builds the client from the adapter context, which is
+   * what keeps the adapter stateless and registerable.
+   */
+  readonly clientFactory?: (ctx: AdapterContext) => IAdoClient;
+}
+
+/**
+ * Capabilities describe **this adapter**, not Azure DevOps.
+ *
+ * Comments, attachments, links and history are all retrievable from ADO, but
+ * this adapter does not retrieve them yet, so it must not claim them. Claiming a
+ * capability the implementation lacks would make the orchestrator skip the
+ * warning that content is being dropped.
+ */
+function sourceCapabilities(): DomainCapabilities {
+  return {
+    ...noCapabilities(),
+    // Unmapped fields are preserved in `extensions` rather than discarded.
+    customFields: true,
+    dryRunPreflight: true,
+  };
+}
+
+export function createAdoWorkItemSource(
+  options: AdoWorkItemSourceOptions = {},
+): SourceAdapter<CanonicalWorkItem> {
+  const chunkSize = options.chunkSize ?? ID_CHUNK_SIZE;
+  const clientFor = options.clientFactory ?? clientFromContext;
+
+  return {
+    descriptor: { kind: 'azure-devops-cloud', domain: 'workItems', role: 'source' },
+    capabilities: sourceCapabilities(),
+
+    async preflight(ctx: AdapterContext): Promise<PreflightReport> {
+      if (ctx.connection.token.length === 0) {
+        return {
+          ok: false,
+          problems: [`systems."${ctx.systemName}": no credential was resolved`],
+          warnings: [],
+        };
+      }
+
+      try {
+        projectFromContext(ctx);
+        await clientFor(ctx).validateConnection();
+        return { ok: true, problems: [], warnings: [], detectedVersion: 'Azure DevOps Cloud' };
+      } catch (error: unknown) {
+        return {
+          ok: false,
+          problems: [
+            `systems."${ctx.systemName}": connection failed: ` +
+              (error instanceof Error ? error.message : String(error)),
+          ],
+          warnings: [],
+        };
+      }
+    },
+
+    extract(ctx: AdapterContext, extractOptions: ExtractOptions): AsyncIterable<CanonicalWorkItem> {
+      const client = clientFor(ctx);
+      const project = projectFromContext(ctx);
+      const toCanonicalOptions = {
+        systemName: ctx.systemName,
+        baseUrl: ctx.connection.baseUrl,
+        project,
+      };
+
+      return (async function* (): AsyncGenerator<CanonicalWorkItem> {
+        if (extractOptions.ids !== undefined) {
+          // Targeted re-run or resume: fetch exactly these, in batches.
+          const numeric = extractOptions.ids
+            .map((id) => Number(id))
+            .filter((id) => Number.isInteger(id));
+
+          for (let i = 0; i < numeric.length; i += chunkSize) {
+            const batch = numeric.slice(i, i + chunkSize);
+            const items = await client.getWorkItemsByIds(project, batch);
+            for (const item of items) {
+              yield toCanonicalWorkItem(item, toCanonicalOptions);
+            }
+          }
+          return;
+        }
+
+        // Full enumeration: walk the id space, never holding more than one chunk.
+        let afterId = 0;
+        for (;;) {
+          const ids = await client.queryWorkItemIdsAfter(project, afterId, chunkSize);
+          if (ids.length === 0) return;
+
+          const items = await client.getWorkItemsByIds(project, ids);
+          for (const item of items) {
+            yield toCanonicalWorkItem(item, toCanonicalOptions);
+          }
+
+          const highest = ids[ids.length - 1];
+          if (highest === undefined || highest <= afterId) return;
+          afterId = highest;
+
+          if (ids.length < chunkSize) return;
+        }
+      })();
+    },
+  };
+}

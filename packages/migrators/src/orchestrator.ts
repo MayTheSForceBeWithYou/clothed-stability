@@ -1,0 +1,327 @@
+import { describeCredentialSource, isStatusAllowedForMode } from '@clothed-stability/core';
+import type {
+  AdapterContext,
+  AdapterRegistry,
+  DomainCapabilities,
+  NormalizedConfig,
+  NormalizedDomain,
+  NormalizedSystem,
+  RunItemStatus,
+  SourceAdapter,
+  SystemConnection,
+  TargetAdapter,
+} from '@clothed-stability/core';
+import { createDryRunGuard, runOverAsyncIterable } from '@clothed-stability/utils';
+import type { Logger } from '@clothed-stability/utils';
+import { buildRunReport, countStatuses } from './report.js';
+import type { DomainReport, RunItemResult, RunReport, SystemReport } from './report.js';
+
+/**
+ * The orchestrator.
+ *
+ * One flow shared by every domain: resolve adapters, reconcile capabilities,
+ * preflight, then stream extract into map into load, recording a result per item.
+ * It replaces `IMigrator`, whose `run(dryRun)` signature baked in "one class per
+ * migration that knows both ends" -- exactly what this design separates.
+ *
+ * No journal yet, so `existingTargetId` is always undefined and targets always
+ * create. That is precisely today's behaviour, which is what makes the parity
+ * check meaningful. Idempotency arrives with the journal.
+ */
+
+/** Capabilities compared between source and target, in report order. */
+const FIDELITY_CAPABILITIES = [
+  'attachments',
+  'comments',
+  'history',
+  'links',
+  'hierarchy',
+  'customFields',
+] as const satisfies readonly (keyof DomainCapabilities)[];
+
+export class MigrationAbortedError extends Error {
+  readonly problems: readonly string[];
+
+  constructor(message: string, problems: readonly string[]) {
+    super(`${message}\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+    this.name = 'MigrationAbortedError';
+    this.problems = problems;
+  }
+}
+
+export interface RunMigrationOptions {
+  readonly config: NormalizedConfig;
+  readonly configPath: string;
+  readonly registry: AdapterRegistry;
+  /** Resolved at preflight by the caller; never read from config. */
+  readonly credentials: ReadonlyMap<string, string>;
+  readonly logger: Logger;
+  /** Restrict the run to these domains. Defaults to every configured domain. */
+  readonly domains?: readonly string[];
+  /** Incremental sync. Requires the source to declare `incremental`. */
+  readonly since?: Date;
+  readonly dryRun?: boolean;
+  /**
+   * Base fetch for adapter contexts. During a dry run it is wrapped in the write
+   * guard, so the no-writes guarantee does not depend on adapter discipline.
+   */
+  readonly fetchFn?: typeof fetch;
+  /**
+   * Overrides adapter resolution. Production resolves from the registry --
+   * adapters are stateless and build their client from the context -- so this
+   * exists only so tests can supply fakes without a registry.
+   */
+  readonly createAdapters?: (
+    domain: NormalizedDomain,
+    sourceSystem: NormalizedSystem,
+    targetSystem: NormalizedSystem,
+  ) => {
+    readonly source: SourceAdapter<unknown>;
+    readonly target: TargetAdapter<unknown>;
+  };
+}
+
+function connectionFor(system: NormalizedSystem, token: string): SystemConnection {
+  return {
+    systemName: system.name,
+    kind: system.kind,
+    baseUrl: system.baseUrl,
+    ...(system.deployment !== undefined ? { deployment: system.deployment } : {}),
+    token,
+    settings: system.settings,
+  };
+}
+
+function contextFor(
+  system: NormalizedSystem,
+  token: string,
+  role: 'source' | 'target',
+  domain: string,
+  options: RunMigrationOptions,
+  dryRun: boolean,
+): AdapterContext {
+  const base = options.fetchFn ?? fetch;
+  return {
+    systemName: system.name,
+    connection: connectionFor(system, token),
+    logger: options.logger.child({ domain, role, system: system.name }),
+    fetchFn: dryRun ? createDryRunGuard(base) : base,
+    dryRun,
+  };
+}
+
+/** Capabilities the source provides that the target cannot represent. */
+export function capabilityGaps(
+  source: DomainCapabilities,
+  target: DomainCapabilities,
+): readonly string[] {
+  return FIDELITY_CAPABILITIES.filter((key) => source[key] && !target[key]);
+}
+
+export async function runMigration(options: RunMigrationOptions): Promise<RunReport> {
+  const { config, registry, logger } = options;
+  const dryRun = options.dryRun ?? config.execution.dryRun;
+  const startedAt = new Date();
+
+  const selected =
+    options.domains === undefined
+      ? config.domains
+      : config.domains.filter((d) => options.domains?.includes(d.domain));
+
+  if (selected.length === 0) {
+    throw new MigrationAbortedError('No domains selected to run', [
+      `requested: ${options.domains?.join(', ') ?? '(all)'}; ` +
+        `configured: ${config.domains.map((d) => d.domain).join(', ')}`,
+    ]);
+  }
+
+  const systemReports = new Map<string, SystemReport>();
+  const domainReports: DomainReport[] = [];
+
+  for (const domain of selected) {
+    const sourceSystem = config.systems.get(domain.source);
+    const targetSystem = config.systems.get(domain.target);
+    if (sourceSystem === undefined || targetSystem === undefined) {
+      throw new MigrationAbortedError(`Domain "${domain.domain}" references an unknown system`, [
+        `source "${domain.source}", target "${domain.target}"`,
+      ]);
+    }
+
+    const sourceToken = options.credentials.get(sourceSystem.name);
+    const targetToken = options.credentials.get(targetSystem.name);
+    if (sourceToken === undefined || targetToken === undefined) {
+      throw new MigrationAbortedError(`Domain "${domain.domain}" has an unresolved credential`, [
+        `systems "${domain.source}" and "${domain.target}" must both resolve before a run`,
+      ]);
+    }
+
+    const resolved =
+      options.createAdapters !== undefined
+        ? options.createAdapters(domain, sourceSystem, targetSystem)
+        : {
+            source: registry.getSource<unknown>(sourceSystem.kind, domain.domain),
+            target: registry.getTarget<unknown>(targetSystem.kind, domain.domain),
+          };
+
+    if (resolved.source === undefined || resolved.target === undefined) {
+      throw new MigrationAbortedError(`Domain "${domain.domain}" has no adapter pair`, [
+        resolved.source === undefined
+          ? `no source adapter for kind "${sourceSystem.kind}" and domain "${domain.domain}"`
+          : `no target adapter for kind "${targetSystem.kind}" and domain "${domain.domain}"`,
+      ]);
+    }
+    const { source, target } = resolved;
+
+    // --- capability reconciliation, before any work -------------------------
+    const problems: string[] = [];
+    const gaps = capabilityGaps(source.capabilities, target.capabilities);
+
+    if (!target.capabilities.idempotentUpsert) {
+      // Always fatal: without it a re-run duplicates everything.
+      problems.push(
+        `config.domains.${domain.domain}.target: system "${domain.target}" cannot upsert ` +
+          'idempotently, so a re-run would duplicate data.',
+      );
+    }
+    if (options.since !== undefined && !source.capabilities.incremental) {
+      problems.push(
+        `config.domains.${domain.domain}.source: system "${domain.source}" does not support ` +
+          'incremental extraction, so --since cannot be honoured.',
+      );
+    }
+    if (gaps.length > 0 && config.execution.onCapabilityGap === 'fail') {
+      problems.push(`config.domains.${domain.domain}: target cannot represent ${gaps.join(', ')}.`);
+    }
+    if (problems.length > 0) {
+      throw new MigrationAbortedError(`Domain "${domain.domain}" cannot run`, problems);
+    }
+
+    // --- preflight ----------------------------------------------------------
+    const sourceCtx = contextFor(
+      sourceSystem,
+      sourceToken,
+      'source',
+      domain.domain,
+      options,
+      dryRun,
+    );
+    const targetCtx = contextFor(
+      targetSystem,
+      targetToken,
+      'target',
+      domain.domain,
+      options,
+      dryRun,
+    );
+
+    const [sourcePreflight, targetPreflight] = await Promise.all([
+      source.preflight(sourceCtx),
+      target.preflight(targetCtx),
+    ]);
+
+    const preflightProblems = [...sourcePreflight.problems, ...targetPreflight.problems];
+    if (!sourcePreflight.ok || !targetPreflight.ok) {
+      throw new MigrationAbortedError(
+        `Preflight failed for domain "${domain.domain}"`,
+        preflightProblems,
+      );
+    }
+
+    for (const [system, preflight] of [
+      [sourceSystem, sourcePreflight],
+      [targetSystem, targetPreflight],
+    ] as const) {
+      systemReports.set(system.name, {
+        name: system.name,
+        kind: system.kind,
+        baseUrl: system.baseUrl,
+        ...(preflight.detectedVersion !== undefined
+          ? { detectedVersion: preflight.detectedVersion }
+          : {}),
+        authSource: describeCredentialSource(system.auth),
+      });
+    }
+
+    // --- extract, map, load -------------------------------------------------
+    const items: RunItemResult[] = [];
+    const degradations = new Set<string>();
+
+    const extractOptions = options.since !== undefined ? { since: options.since } : {};
+
+    await runOverAsyncIterable(
+      source.extract(sourceCtx, extractOptions),
+      config.execution.concurrency,
+      async (entity) => {
+        const ref = (entity as { ref: { id: string }; title?: string }).ref;
+        const title = (entity as { title?: string }).title;
+
+        try {
+          // No journal yet, so nothing supplies an existing target id.
+          const outcome = await target.upsert(targetCtx, entity, undefined);
+          const status = outcome.action as RunItemStatus;
+
+          if (!isStatusAllowedForMode(status, dryRun)) {
+            // An adapter reporting a write during a dry run is a bug worth failing on.
+            throw new Error(
+              `adapter reported "${outcome.action}" during a ${dryRun ? 'dry' : 'live'} run`,
+            );
+          }
+
+          for (const warning of outcome.warnings ?? []) degradations.add(warning);
+
+          items.push({
+            sourceId: ref.id,
+            ...(title !== undefined ? { sourceTitle: title } : {}),
+            targetId: outcome.targetId,
+            ...(outcome.targetUrl !== undefined ? { targetUrl: outcome.targetUrl } : {}),
+            status,
+            ...(outcome.warnings !== undefined ? { warnings: outcome.warnings } : {}),
+          });
+        } catch (error: unknown) {
+          const message = error instanceof Error ? error.message : String(error);
+          logger.error({ domain: domain.domain, sourceId: ref.id, error: message }, 'Item failed');
+
+          if (!config.execution.continueOnError) throw error;
+
+          items.push({
+            sourceId: ref.id,
+            ...(title !== undefined ? { sourceTitle: title } : {}),
+            status: 'failed',
+            error: message,
+          });
+        }
+      },
+    );
+
+    const manualFollowUp = gaps.map(
+      (gap) =>
+        `${gap} is not written by the "${domain.target}" target; migrate it by hand if needed`,
+    );
+
+    domainReports.push({
+      domain: domain.domain,
+      source: domain.source,
+      target: domain.target,
+      capabilityGaps: gaps,
+      counts: countStatuses(items),
+      items,
+      degradations: [...degradations],
+      manualFollowUp,
+    });
+
+    logger.info(
+      { domain: domain.domain, ...countStatuses(items) },
+      dryRun ? 'Domain preview complete' : 'Domain migration complete',
+    );
+  }
+
+  return buildRunReport({
+    configPath: options.configPath,
+    configVersion: config.sourceVersion,
+    dryRun,
+    startedAt,
+    completedAt: new Date(),
+    systems: [...systemReports.values()],
+    domains: domainReports,
+  });
+}

@@ -5,10 +5,10 @@ work progresses — each step is checked off only when its verification passes.
 
 | | |
 |---|---|
-| **Current phase** | Phase 2 — config v2 and v1 compatibility |
-| **Branch** | `phase2ConfigV2` |
-| **Started from** | `dedf8dd` on `main` |
-| **Status** | Phase 2 complete — all 10 steps done, all 3 exit criteria met (251 tests green, from 186) |
+| **Current phase** | Phase 3 complete. Next: phase 4 — ID mapping, idempotency, resume |
+| **Branch** | `phase3AdoAdapters` |
+| **Started from** | `54290d3` on `main` |
+| **Status** | Phase 3 complete — all 10 steps done, both exit criteria met (341 tests green, from 251) |
 
 Legend: `[ ]` not started · `[~]` in progress · `[x]` done and verified · `[!]` blocked
 
@@ -38,6 +38,86 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
 | Dominant relation | **ArtifactLink** (1,862 per 200 items) — commits, PRs, builds, branches | Mostly no Jira equivalent. `CanonicalLink` must carry them so they are *reported*, not silently dropped. |
 | Test-management items | **11,731** (18%) as *work item types* | Test Case/Suite/Plan are work items in ADO, blurring the `workItems` / `testPlans` domain boundary. Raised as a new question below. |
 | Hierarchy depth | Epic > Feature > Story/Enabler > Task (4 levels) | Exceeds Jira's standard 3 without Advanced Roadmaps — SPEC §11.1's flattening risk is real here, not theoretical. |
+
+---
+
+## Phase 3
+
+> **Deliverables:** `AdoWorkItemSourceAdapter` (chunked, streaming — L14) and
+> `AdoWorkItemTargetAdapter`; the orchestrator (§12.1) replacing `IMigrator`;
+> `migrate` rewired, `dry-run` an alias (L5), report written (L4), dry-run
+> statuses distinct (L3); shared HTTP layer with retry and 429 handling (L7,
+> partial).
+>
+> **Exit criteria:** a v1 config produces byte-comparable per-item outcomes to
+> today's `WorkItemMigrator`, verified by the re-pointed
+> `work-item-migrator.test.ts` suite; dry run issues zero mutating requests,
+> proven by the write-guard `fetchFn`.
+
+### Steps
+
+- [x] **1. Plan update** — this section.
+- [x] **2. Shared HTTP layer** — retry with 429/`Retry-After`, per-system
+      throttle, and the dry-run write guard, in `@clothed-stability/utils`.
+      Verify: a 429 with `Retry-After` is honoured; a mutating request throws
+      under the guard.
+- [x] **3. ADO client: chunked enumeration** — id-range chunking so extract can
+      stream (L14). Verify: a project larger than one WIQL page is enumerated in
+      chunks against a fixture `fetchFn`.
+- [x] **4. `AdoWorkItemSourceAdapter`** — `AdoWorkItem` to `CanonicalWorkItem`,
+      streaming. Verify: passes `runWorkItemSourceContract`.
+- [x] **5. `AdoWorkItemTargetAdapter`** — `CanonicalWorkItem` to ADO reference
+      names. Verify: passes `runWorkItemTargetContract`.
+- [x] **6. Orchestrator** — resolve, preflight, capability reconcile, extract →
+      map → load, collect results.
+- [x] **7. Run report** — `RunReport` types and writer, following the
+      `bulk-updater` reporter pattern (L4).
+- [x] **8. CLI rewire** — `migrate` on the orchestrator, `dry-run` as an alias
+      (L5), `--report`/`--domain` options.
+- [x] **9. Parity test** — re-point `work-item-migrator.test.ts` at the
+      orchestrator. **Exit criterion.**
+- [x] **10. Close out** — full gate, plan updated, PR.
+
+### Phase 3 exit criteria — evidence
+
+| Criterion | Evidence |
+|---|---|
+| A v1 config produces byte-comparable per-item outcomes to `WorkItemMigrator` | `orchestrator.test.ts` runs **both** against the same fake client and compares the captured `createWorkItem` calls field for field |
+| Dry run issues zero mutating requests, proven by the write-guard `fetchFn` | Same file: a recording fetch captures every method the orchestrator lets through; only GET/HEAD appear, and no create reaches the target |
+
+### Phase 3 deviations from the spec
+
+- **Adapters are stateless and build their client from `AdapterContext`.** They
+  were first written taking a client and a project at construction time, which
+  made them unregisterable: the registry holds instances, but a client needs
+  per-system config. Since `AdapterContext` already carries the base URL, the
+  resolved token, the settings and the injected `fetchFn`, the client is built
+  per invocation instead. One instance now serves every configured system of its
+  kind, which is what lets `plugins list` and config validation see real
+  capabilities. A `clientFactory` option remains as the test seam.
+- **The orchestrator resolves adapters from the registry.** `createAdapters`
+  survives only as a test override, now that adapters are stateless.
+- **The parity test caught a faithless fixture, not a regression.** The first
+  comparison failed because the test's `adoItem` helper did not populate
+  `AdoWorkItem.assignedTo` the way the real `mapFields` does, so only the new
+  path -- which reads the raw field bag -- saw the assignee. Fixing the fixture
+  made both paths agree. Worth recording: the fixture, not the code, was wrong.
+- **Capabilities describe the adapter, not the system.** The ADO source adapter
+  declares `comments: false`, `attachments: false`, `links: false`,
+  `history: false` because phase 3 does not implement those extractions — not
+  because Azure DevOps lacks them. Declaring what the *system* can do would make
+  the orchestrator warn about losses that are really unimplemented features, and
+  would make an ADO-to-ADO run report gaps it does not actually have. The
+  distinction is documented on `DomainCapabilities`.
+- **The ADO target reads before updating.** `idempotentUpsert` promises that a
+  re-run changing nothing issues no write, so `upsert` with an existing target id
+  fetches the item and compares the fields it would write. One read beats a
+  redundant revision on every item of a re-run, and ADO revisions are permanent.
+  Identity and tag fields are compared semantically, because ADO *returns*
+  `System.AssignedTo` as an object but *accepts* a unique-name string.
+- **No journal in phase 3,** so `existingTargetId` is always `undefined` and the
+  target always creates. That is exactly today's behaviour, which is what makes
+  the parity exit criterion meaningful. Idempotency arrives in phase 4.
 
 ---
 

@@ -17,6 +17,7 @@ describe('WorkItemTypeExtractor', () => {
       getWorkItem: vi.fn<IAdoClient['getWorkItem']>(),
       getWorkItemsByIds: vi.fn<IAdoClient['getWorkItemsByIds']>(),
       queryWorkItems: vi.fn<IAdoClient['queryWorkItems']>(),
+      queryWorkItemIdsAfter: vi.fn<IAdoClient['queryWorkItemIdsAfter']>(),
       listWorkItemTypes,
       createWorkItem: vi.fn<IAdoClient['createWorkItem']>(),
       updateWorkItem: vi.fn<IAdoClient['updateWorkItem']>(),

@@ -41,6 +41,15 @@ export interface IAdoClient {
 
   /** Lists work items matching a WIQL query */
   queryWorkItems(projectName: string, wiql: string): Promise<AdoWorkItem[]>;
+
+  /**
+   * Returns up to `top` work item ids greater than `afterId`, ascending.
+   *
+   * The primitive streaming extract is built on. A single project-wide WIQL
+   * query cannot work at the measured source size (64,455 items) and ADO caps
+   * WIQL result sets, so callers walk the id space in chunks instead.
+   */
+  queryWorkItemIdsAfter(projectName: string, afterId: number, top: number): Promise<number[]>;
   createWorkItem(
     projectName: string,
     type: string,

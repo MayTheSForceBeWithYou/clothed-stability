@@ -189,6 +189,26 @@ export class AdoClient implements IAdoClient {
     return this.getWorkItemsByIds(projectName, ids);
   }
 
+  async queryWorkItemIdsAfter(
+    projectName: string,
+    afterId: number,
+    top: number,
+  ): Promise<number[]> {
+    const enc = encodeURIComponent(projectName);
+    const wiql =
+      'SELECT [System.Id] FROM WorkItems ' +
+      `WHERE [System.TeamProject] = @project AND [System.Id] > ${String(afterId)} ` +
+      'ORDER BY [System.Id] ASC';
+
+    const response = await this.request<AdoWiqlResponse>(
+      'POST',
+      `${enc}/_apis/wit/wiql?$top=${String(top)}&api-version=${API_VERSION}`,
+      { query: wiql },
+    );
+
+    return response.workItems.map((w) => w.id);
+  }
+
   async createWorkItem(
     projectName: string,
     type: string,

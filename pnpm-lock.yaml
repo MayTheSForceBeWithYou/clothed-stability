@@ -196,6 +196,9 @@ importers:
 
   packages/adapters:
     dependencies:
+      '@clothed-stability/ado-client':
+        specifier: workspace:*
+        version: link:../ado-client
       '@clothed-stability/core':
         specifier: workspace:*
         version: link:../core
