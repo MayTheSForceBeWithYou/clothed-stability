@@ -9,6 +9,7 @@ import type {
 } from '@clothed-stability/core';
 import type { IAdoClient } from '../types.js';
 import { toCanonicalWorkItem } from './mapping.js';
+import { clientFromContext, projectFromContext } from './context.js';
 
 /**
  * Azure DevOps work-item source adapter.
@@ -24,10 +25,13 @@ import { toCanonicalWorkItem } from './mapping.js';
 const ID_CHUNK_SIZE = 200;
 
 export interface AdoWorkItemSourceOptions {
-  readonly client: IAdoClient;
-  readonly project: string;
   /** Overridable for tests; production should leave the default. */
   readonly chunkSize?: number;
+  /**
+   * Test seam. Production builds the client from the adapter context, which is
+   * what keeps the adapter stateless and registerable.
+   */
+  readonly clientFactory?: (ctx: AdapterContext) => IAdoClient;
 }
 
 /**
@@ -48,9 +52,10 @@ function sourceCapabilities(): DomainCapabilities {
 }
 
 export function createAdoWorkItemSource(
-  options: AdoWorkItemSourceOptions,
+  options: AdoWorkItemSourceOptions = {},
 ): SourceAdapter<CanonicalWorkItem> {
   const chunkSize = options.chunkSize ?? ID_CHUNK_SIZE;
+  const clientFor = options.clientFactory ?? clientFromContext;
 
   return {
     descriptor: { kind: 'azure-devops-cloud', domain: 'workItems', role: 'source' },
@@ -66,7 +71,8 @@ export function createAdoWorkItemSource(
       }
 
       try {
-        await options.client.validateConnection();
+        projectFromContext(ctx);
+        await clientFor(ctx).validateConnection();
         return { ok: true, problems: [], warnings: [], detectedVersion: 'Azure DevOps Cloud' };
       } catch (error: unknown) {
         return {
@@ -81,7 +87,8 @@ export function createAdoWorkItemSource(
     },
 
     extract(ctx: AdapterContext, extractOptions: ExtractOptions): AsyncIterable<CanonicalWorkItem> {
-      const { client, project } = options;
+      const client = clientFor(ctx);
+      const project = projectFromContext(ctx);
       const toCanonicalOptions = {
         systemName: ctx.systemName,
         baseUrl: ctx.connection.baseUrl,

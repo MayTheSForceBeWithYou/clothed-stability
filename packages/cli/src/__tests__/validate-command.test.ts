@@ -20,7 +20,12 @@ vi.mock('@clothed-stability/utils', () => ({
   } => ({ info, warn, error }),
 }));
 
-vi.mock('@clothed-stability/ado-client', () => ({ createAdoClient }));
+// Only the client factory is replaced: `@clothed-stability/adapters` imports the
+// real adapter factories from this package, and the registry must stay real.
+vi.mock('@clothed-stability/ado-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@clothed-stability/ado-client')>()),
+  createAdoClient,
+}));
 
 import { registerValidateCommand } from '../commands/validate.js';
 
@@ -38,6 +43,26 @@ const V1_CONFIG = {
 };
 
 const V2_CONFIG = {
+  version: 2,
+  systems: {
+    'ADO Source': {
+      kind: 'azure-devops-cloud',
+      baseUrl: 'https://dev.azure.com/gps-aie-devops',
+      project: 'AIE',
+      auth: { type: 'pat', tokenEnvVar: 'ADO_SOURCE_PAT' },
+    },
+    'ADO Target': {
+      kind: 'azure-devops-cloud',
+      baseUrl: 'https://dev.azure.com/gps-aie-target',
+      project: 'AIE-NEW',
+      auth: { type: 'pat', tokenEnvVar: 'ADO_TARGET_PAT' },
+    },
+  },
+  domains: { workItems: { source: 'ADO Source', target: 'ADO Target' } },
+};
+
+/** A pairing this build cannot serve: no Jira adapter is registered yet. */
+const V2_JIRA_CONFIG = {
   version: 2,
   systems: {
     'Azure DevOps Cloud': {
@@ -191,25 +216,29 @@ describe('validate command, v2 config', () => {
       | undefined;
 
     expect(payload?.configVersion).toBe(2);
-    expect(payload?.systems.map((s) => s.kind)).toEqual(['azure-devops-cloud', 'jira']);
+    expect(payload?.systems.map((s) => s.kind)).toEqual([
+      'azure-devops-cloud',
+      'azure-devops-cloud',
+    ]);
     expect(messages(info)).toContain('All referenced credentials resolved');
   });
 
-  it('warns that adapter resolution was not enforced in an empty build', async () => {
+  it('reports no capability gap for an ADO-to-ADO pairing', async () => {
     await run(writeConfig(V2_CONFIG), '--offline');
-    expect(messages(warn).join(' ')).toContain('No adapters are registered in this build');
+    expect(messages(info)).toContain('No capability gaps between source and target');
   });
 
-  it('skips the connection check for a kind this build cannot check', async () => {
+  it('checks a connection for each Azure DevOps system', async () => {
     await run(writeConfig(V2_CONFIG));
+    expect(createAdoClient).toHaveBeenCalledTimes(2);
+  });
 
-    // Azure DevOps is checkable; Jira is not, so exactly one client is made.
-    expect(createAdoClient).toHaveBeenCalledTimes(1);
-    expect(
-      warn.mock.calls.some(
-        (c) => typeof c[1] === 'string' && c[1].includes('No connection check available'),
-      ),
-    ).toBe(true);
+  // Now that the registry is real, naming a system this build cannot serve is a
+  // hard error rather than a tolerated warning.
+  it('rejects a target whose kind has no adapter in this build', async () => {
+    await expect(run(writeConfig(V2_JIRA_CONFIG), '--offline')).rejects.toThrow(
+      /has no target adapter for domain "workItems"/,
+    );
   });
 
   it('rejects a v2 config whose domain names an undefined system', async () => {

@@ -10,3 +10,4 @@ export {
   joinClassificationPath,
 } from './mapping.js';
 export type { ToCanonicalOptions } from './mapping.js';
+export { clientFromContext, projectFromContext } from './context.js';

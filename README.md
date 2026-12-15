@@ -119,8 +119,8 @@ Commands:
   help [command]         display help for command
 ```
 
-> `dry-run` is currently a stub that logs "not implemented". Use
-> `migrate --dry-run` for a no-write preview.
+`dry-run` is a documented alias for `migrate --dry-run`, so there is exactly one
+execution path.
 
 ---
 
@@ -198,6 +198,30 @@ the wiki to Confluence and repos to GitLab:
 
 > `migrate` and `bulk-update` still accept version 1 only, and say so clearly if
 > handed a v2 file. They move onto the new loader with the orchestrator.
+
+---
+
+## Running a migration
+
+```bash
+ado-migrate migrate   -c migration-config.json
+ado-migrate dry-run   -c migration-config.json          # alias for --dry-run
+ado-migrate migrate   -c migration-config.json --domain workItems
+ado-migrate migrate   -c migration-config.json --report ./output/run.json
+```
+
+Every run writes a **JSON report** (default `./output/migration-report.json`)
+recording per-item outcomes, capability gaps, fidelity losses and any manual
+follow-up. For a one-way migration that file is the only record there will be.
+
+**A dry run writes nothing.** The guarantee is enforced twice: each adapter
+honours the dry-run flag, *and* the injected `fetch` refuses any non-GET/HEAD
+request for the duration. Dry-run items are reported as `would-create` /
+`would-update`, never as `skipped` — a preview and a skip are different things.
+
+Exit codes: `0` success, `1` one or more items failed, `2` config invalid,
+`3` preflight failed (credentials, connectivity, or a capability gap under
+`onCapabilityGap: "fail"`).
 
 ---
 

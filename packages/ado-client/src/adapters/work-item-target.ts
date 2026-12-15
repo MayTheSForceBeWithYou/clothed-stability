@@ -10,6 +10,7 @@ import type {
 import type { IAdoClient } from '../types.js';
 import { toAdoFields, toCanonicalUser } from './mapping.js';
 import { readAdoField } from '../work-item.js';
+import { clientFromContext, projectFromContext } from './context.js';
 import type { AdoWorkItem } from '../work-item.js';
 
 /**
@@ -22,8 +23,11 @@ import type { AdoWorkItem } from '../work-item.js';
  */
 
 export interface AdoWorkItemTargetOptions {
-  readonly client: IAdoClient;
-  readonly project: string;
+  /**
+   * Test seam. Production builds the client from the adapter context, which is
+   * what keeps the adapter stateless and registerable.
+   */
+  readonly clientFactory?: (ctx: AdapterContext) => IAdoClient;
 }
 
 /**
@@ -92,8 +96,10 @@ function fieldMatches(current: AdoWorkItem, key: string, desired: unknown): bool
 }
 
 export function createAdoWorkItemTarget(
-  options: AdoWorkItemTargetOptions,
+  options: AdoWorkItemTargetOptions = {},
 ): TargetAdapter<CanonicalWorkItem> {
+  const clientFor = options.clientFactory ?? clientFromContext;
+
   return {
     descriptor: { kind: 'azure-devops-cloud', domain: 'workItems', role: 'target' },
     capabilities: targetCapabilities(),
@@ -108,7 +114,8 @@ export function createAdoWorkItemTarget(
       }
 
       try {
-        await options.client.validateConnection();
+        projectFromContext(ctx);
+        await clientFor(ctx).validateConnection();
         return { ok: true, problems: [], warnings: [], detectedVersion: 'Azure DevOps Cloud' };
       } catch (error: unknown) {
         return {
@@ -128,7 +135,9 @@ export function createAdoWorkItemTarget(
       existingTargetId: string | undefined,
     ): Promise<UpsertOutcome> {
       const warnings = droppedContentWarnings(item);
-      const fields = toAdoFields(item, options.project);
+      const project = projectFromContext(ctx);
+      const client = clientFor(ctx);
+      const fields = toAdoFields(item, project);
 
       if (ctx.dryRun) {
         ctx.logger.info(
@@ -156,7 +165,7 @@ export function createAdoWorkItemTarget(
         // What `idempotentUpsert` actually promises: a re-run that changes
         // nothing must issue no write. One read is cheaper than a redundant
         // revision on every item of a re-run, and ADO revisions are permanent.
-        const current = await options.client.getWorkItem(options.project, numericId);
+        const current = await client.getWorkItem(project, numericId);
         const unchanged = Object.entries(fields).every(([key, value]) =>
           fieldMatches(current, key, value),
         );
@@ -177,11 +186,7 @@ export function createAdoWorkItemTarget(
               : null;
         }
 
-        const updated = await options.client.updateWorkItem(
-          options.project,
-          numericId,
-          scalarFields,
-        );
+        const updated = await client.updateWorkItem(project, numericId, scalarFields);
         return {
           action: 'updated',
           targetId: String(updated.id),
@@ -189,7 +194,7 @@ export function createAdoWorkItemTarget(
         };
       }
 
-      const created = await options.client.createWorkItem(options.project, item.type, fields);
+      const created = await client.createWorkItem(project, item.type, fields);
       return {
         action: 'created',
         targetId: String(created.id),

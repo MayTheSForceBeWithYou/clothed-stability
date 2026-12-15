@@ -30,3 +30,38 @@ export async function runWithConcurrency<T>(
   const workerCount = Math.max(1, Math.min(concurrency, items.length));
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
 }
+
+/**
+ * Runs `fn` over an async iterable with at most `concurrency` in flight.
+ *
+ * Unlike the array form this never materialises the sequence: workers pull from
+ * one shared iterator, so memory stays bounded no matter how many items the
+ * source yields. That is the difference between migrating a 64,455-item project
+ * and running out of heap trying to.
+ *
+ * Async iterators serialise concurrent `next()` calls, so a shared iterator is
+ * safe to pull from several workers.
+ */
+export async function runOverAsyncIterable<T>(
+  iterable: AsyncIterable<T>,
+  concurrency: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  const iterator = iterable[Symbol.asyncIterator]();
+  const workerCount = Math.max(1, concurrency);
+
+  async function worker(): Promise<void> {
+    for (;;) {
+      const next = await iterator.next();
+      if (next.done === true) return;
+      await fn(next.value);
+    }
+  }
+
+  try {
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  } finally {
+    // Let a generator run its cleanup even when a worker threw.
+    await iterator.return?.(undefined);
+  }
+}

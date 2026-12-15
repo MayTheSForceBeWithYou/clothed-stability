@@ -1,4 +1,5 @@
 import { buildRegistry } from '@clothed-stability/core';
+import { createAdoWorkItemSource, createAdoWorkItemTarget } from '@clothed-stability/ado-client';
 import type { AdapterRegistry, RegistrableAdapter } from '@clothed-stability/core';
 
 /**
@@ -19,12 +20,14 @@ import type { AdapterRegistry, RegistrableAdapter } from '@clothed-stability/cor
 /**
  * Every adapter compiled into this build.
  *
- * Empty for now. The Azure DevOps work-item source and target are registered in
- * phase 3; Jira in phase 5. Until then `ado-migrate plugins list` honestly
- * reports an empty build and config validation reports adapter availability as a
- * warning rather than failing every system.
+ * Adapters are stateless: each builds its client from the `AdapterContext` it is
+ * given, so one instance serves every configured system of its kind. Jira arrives
+ * in phase 5, Confluence in phase 6, GitLab in phase 7.
  */
-export const BUILT_IN_ADAPTERS: readonly RegistrableAdapter[] = [];
+export const BUILT_IN_ADAPTERS: readonly RegistrableAdapter[] = [
+  createAdoWorkItemSource(),
+  createAdoWorkItemTarget(),
+];
 
 export function createRegistry(): AdapterRegistry {
   return buildRegistry(BUILT_IN_ADAPTERS);

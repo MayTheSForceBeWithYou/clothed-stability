@@ -5,10 +5,10 @@ work progresses — each step is checked off only when its verification passes.
 
 | | |
 |---|---|
-| **Current phase** | Phase 3 — Azure DevOps source/target adapters and the orchestrator |
+| **Current phase** | Phase 3 complete. Next: phase 4 — ID mapping, idempotency, resume |
 | **Branch** | `phase3AdoAdapters` |
 | **Started from** | `54290d3` on `main` |
-| **Status** | Phases 1-2 merged (PR #14, #15). Phase 3 in progress. |
+| **Status** | Phase 3 complete — all 10 steps done, both exit criteria met (341 tests green, from 251) |
 
 Legend: `[ ]` not started · `[~]` in progress · `[x]` done and verified · `[!]` blocked
 
@@ -68,18 +68,40 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
       streaming. Verify: passes `runWorkItemSourceContract`.
 - [x] **5. `AdoWorkItemTargetAdapter`** — `CanonicalWorkItem` to ADO reference
       names. Verify: passes `runWorkItemTargetContract`.
-- [~] **6. Orchestrator** — resolve, preflight, capability reconcile, extract →
+- [x] **6. Orchestrator** — resolve, preflight, capability reconcile, extract →
       map → load, collect results.
-- [ ] **7. Run report** — `RunReport` types and writer, following the
+- [x] **7. Run report** — `RunReport` types and writer, following the
       `bulk-updater` reporter pattern (L4).
-- [ ] **8. CLI rewire** — `migrate` on the orchestrator, `dry-run` as an alias
+- [x] **8. CLI rewire** — `migrate` on the orchestrator, `dry-run` as an alias
       (L5), `--report`/`--domain` options.
-- [ ] **9. Parity test** — re-point `work-item-migrator.test.ts` at the
+- [x] **9. Parity test** — re-point `work-item-migrator.test.ts` at the
       orchestrator. **Exit criterion.**
-- [ ] **10. Close out** — full gate, plan updated, PR.
+- [x] **10. Close out** — full gate, plan updated, PR.
+
+### Phase 3 exit criteria — evidence
+
+| Criterion | Evidence |
+|---|---|
+| A v1 config produces byte-comparable per-item outcomes to `WorkItemMigrator` | `orchestrator.test.ts` runs **both** against the same fake client and compares the captured `createWorkItem` calls field for field |
+| Dry run issues zero mutating requests, proven by the write-guard `fetchFn` | Same file: a recording fetch captures every method the orchestrator lets through; only GET/HEAD appear, and no create reaches the target |
 
 ### Phase 3 deviations from the spec
 
+- **Adapters are stateless and build their client from `AdapterContext`.** They
+  were first written taking a client and a project at construction time, which
+  made them unregisterable: the registry holds instances, but a client needs
+  per-system config. Since `AdapterContext` already carries the base URL, the
+  resolved token, the settings and the injected `fetchFn`, the client is built
+  per invocation instead. One instance now serves every configured system of its
+  kind, which is what lets `plugins list` and config validation see real
+  capabilities. A `clientFactory` option remains as the test seam.
+- **The orchestrator resolves adapters from the registry.** `createAdapters`
+  survives only as a test override, now that adapters are stateless.
+- **The parity test caught a faithless fixture, not a regression.** The first
+  comparison failed because the test's `adoItem` helper did not populate
+  `AdoWorkItem.assignedTo` the way the real `mapFields` does, so only the new
+  path -- which reads the raw field bag -- saw the assignee. Fixing the fixture
+  made both paths agree. Worth recording: the fixture, not the code, was wrong.
 - **Capabilities describe the adapter, not the system.** The ADO source adapter
   declares `comments: false`, `attachments: false`, `links: false`,
   `history: false` because phase 3 does not implement those extractions — not

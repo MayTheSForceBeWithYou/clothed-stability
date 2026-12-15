@@ -121,16 +121,29 @@ function fakeClient(items: readonly AdoWorkItem[] = []): FakeClient {
   };
 }
 
+function adoContext(
+  systemName: string,
+  project: string,
+  overrides?: Partial<AdapterContext>,
+): AdapterContext {
+  const base = createFakeContext({ systemName, kind: 'azure-devops-cloud' });
+  return {
+    ...base,
+    connection: { ...base.connection, settings: { project } },
+    ...overrides,
+  };
+}
+
 const FIXTURE_ITEMS = [adoItem(1), adoItem(2), adoItem(3)];
 
 runWorkItemSourceContract({
   name: 'azure-devops-cloud',
-  createAdapter: () =>
-    createAdoWorkItemSource({ client: fakeClient(FIXTURE_ITEMS).client, project: 'AIE' }),
-  createContext: (overrides?: Partial<AdapterContext>) => ({
-    ...createFakeContext({ systemName: 'Azure DevOps Cloud', kind: 'azure-devops-cloud' }),
-    ...overrides,
-  }),
+  createAdapter: () => {
+    const fake = fakeClient(FIXTURE_ITEMS);
+    return createAdoWorkItemSource({ clientFactory: () => fake.client });
+  },
+  createContext: (overrides?: Partial<AdapterContext>) =>
+    adoContext('Azure DevOps Cloud', 'AIE', overrides),
   expectedIds: SOURCE_IDS,
 });
 
@@ -140,15 +153,10 @@ runWorkItemTargetContract({
   name: 'azure-devops-cloud',
   createAdapter: () => {
     currentTargetClient = fakeClient();
-    return createAdoWorkItemTarget({
-      client: currentTargetClient.client,
-      project: 'TargetProject',
-    });
+    return createAdoWorkItemTarget({ clientFactory: () => currentTargetClient.client });
   },
-  createContext: (overrides?: Partial<AdapterContext>) => ({
-    ...createFakeContext({ systemName: 'Azure DevOps Target', kind: 'azure-devops-cloud' }),
-    ...overrides,
-  }),
+  createContext: (overrides?: Partial<AdapterContext>) =>
+    adoContext('Azure DevOps Target', 'TargetProject', overrides),
   createItem: (overrides?: Partial<CanonicalWorkItem>) =>
     createFakeWorkItem('Azure DevOps Cloud', '1', overrides),
   mutatingRequestCount: () => currentTargetClient.writes(),
@@ -158,10 +166,10 @@ describe('chunked enumeration (L14)', () => {
   it('walks the id space in chunks rather than one project-wide query', async () => {
     const many = Array.from({ length: 7 }, (_, i) => adoItem(i + 1));
     const fake = fakeClient(many);
-    const source = createAdoWorkItemSource({ client: fake.client, project: 'AIE', chunkSize: 3 });
+    const source = createAdoWorkItemSource({ clientFactory: () => fake.client, chunkSize: 3 });
 
     const yielded: string[] = [];
-    for await (const item of source.extract(createFakeContext(), {})) {
+    for await (const item of source.extract(adoContext('S', 'AIE'), {})) {
       yielded.push(item.ref.id);
     }
 
@@ -173,10 +181,10 @@ describe('chunked enumeration (L14)', () => {
 
   it('advances past the highest id of each chunk', async () => {
     const fake = fakeClient([adoItem(5), adoItem(11), adoItem(40)]);
-    const source = createAdoWorkItemSource({ client: fake.client, project: 'AIE', chunkSize: 2 });
+    const source = createAdoWorkItemSource({ clientFactory: () => fake.client, chunkSize: 2 });
 
     let drained = 0;
-    for await (const item of source.extract(createFakeContext(), {})) {
+    for await (const item of source.extract(adoContext('S', 'AIE'), {})) {
       drained += item.ref.id.length > 0 ? 1 : 0;
     }
     expect(drained).toBe(3);
@@ -187,10 +195,10 @@ describe('chunked enumeration (L14)', () => {
 
   it('stops immediately when the project is empty', async () => {
     const fake = fakeClient([]);
-    const source = createAdoWorkItemSource({ client: fake.client, project: 'AIE' });
+    const source = createAdoWorkItemSource({ clientFactory: () => fake.client });
 
     const items: CanonicalWorkItem[] = [];
-    for await (const item of source.extract(createFakeContext(), {})) {
+    for await (const item of source.extract(adoContext('S', 'AIE'), {})) {
       items.push(item);
     }
 
@@ -200,10 +208,10 @@ describe('chunked enumeration (L14)', () => {
 
   it('fetches a targeted id list in batches without enumerating', async () => {
     const fake = fakeClient(FIXTURE_ITEMS);
-    const source = createAdoWorkItemSource({ client: fake.client, project: 'AIE', chunkSize: 2 });
+    const source = createAdoWorkItemSource({ clientFactory: () => fake.client, chunkSize: 2 });
 
     const items: string[] = [];
-    for await (const item of source.extract(createFakeContext(), { ids: ['1', '3'] })) {
+    for await (const item of source.extract(adoContext('S', 'AIE'), { ids: ['1', '3'] })) {
       items.push(item.ref.id);
     }
 
@@ -330,19 +338,19 @@ describe('canonical mapping', () => {
 describe('target upsert', () => {
   it('rejects a non-numeric existing target id with an actionable message', async () => {
     const fake = fakeClient();
-    const target = createAdoWorkItemTarget({ client: fake.client, project: 'P' });
+    const target = createAdoWorkItemTarget({ clientFactory: () => fake.client });
 
     await expect(
-      target.upsert(createFakeContext(), createFakeWorkItem('src', '1'), 'AIE-123'),
+      target.upsert(adoContext('T', 'P'), createFakeWorkItem('src', '1'), 'AIE-123'),
     ).rejects.toThrow(/is not a work item id/);
   });
 
   it('reports content it cannot yet write as warnings', async () => {
     const fake = fakeClient();
-    const target = createAdoWorkItemTarget({ client: fake.client, project: 'P' });
+    const target = createAdoWorkItemTarget({ clientFactory: () => fake.client });
 
     const outcome = await target.upsert(
-      createFakeContext(),
+      adoContext('T', 'P'),
       createFakeWorkItem('src', '1', {
         comments: [
           {
