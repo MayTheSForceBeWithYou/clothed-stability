@@ -35,6 +35,7 @@ export function createFakeConnection(options: FakeContextOptions = {}): SystemCo
     kind: options.kind ?? 'jira',
     baseUrl: 'https://fake.invalid',
     token: options.token ?? 'fake-token',
+    authScheme: 'bearer',
     settings: {},
   };
 }
@@ -57,6 +58,7 @@ export function createFakeContext(options: FakeContextOptions = {}): AdapterCont
     logger: createLogger({ name: 'fake', level: 'fatal' }),
     fetchFn: rejectingFetch(),
     dryRun: options.dryRun ?? false,
+    mapping: {},
   };
 }
 

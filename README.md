@@ -223,6 +223,44 @@ Exit codes: `0` success, `1` one or more items failed, `2` config invalid,
 `3` preflight failed (credentials, connectivity, or a capability gap under
 `onCapabilityGap: "fail"`).
 
+### Migrating work items to Jira
+
+The target is **Jira Data Center** (REST v2, PAT as a bearer token). Jira Cloud is
+not implemented: it needs REST v3, Atlassian Document Format and `accountId`
+identities, and a `deployment: "cloud"` connection is refused at preflight rather
+than half-working.
+
+Type and status mapping is per domain:
+
+```json
+"domains": {
+  "workItems": {
+    "source": "Azure DevOps Cloud",
+    "target": "Jira",
+    "mapping": {
+      "types":  { "User Story": "Story", "Bug": "Bug", "Task": "Sub-task", "Feature": "Epic" },
+      "states": { "New": "To Do", "Active": "In Progress", "Closed": "Closed" },
+      "areaPathStrategy": "component",
+      "iterationPathStrategy": "label",
+      "users": { "alice@example.mil": "alice" }
+    }
+  }
+}
+```
+
+**Jira cannot create an issue in an arbitrary status.** Each issue is created in
+its workflow's initial status and then transitioned. A status the workflow cannot
+reach is a hard error naming the statuses it *can* reach — add an
+"all statuses to X" global transition, or import under a temporary migration
+workflow scheme.
+
+An unmapped type or state **stops the run by default** (`onUnmappedType`,
+`onUnmappedState`). Inventing an issue type would land on thousands of issues
+before anyone noticed; set either to `"warn"` to migrate the rest and have the
+gap reported instead.
+
+---
+
 ### Re-running is safe
 
 Every live run records a source-to-target **ID mapping journal** (default

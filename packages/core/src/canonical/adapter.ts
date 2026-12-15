@@ -15,6 +15,10 @@ export interface SystemConnection {
   readonly deployment?: 'cloud' | 'datacenter';
   /** Resolved secret. Never logged, never written to a report or journal. */
   readonly token: string;
+  /** How the token is presented: Basic, bearer, or a system-specific header. */
+  readonly authScheme: 'pat' | 'bearer' | 'basic' | 'private-token';
+  /** Basic auth only. Never a secret -- the token is in `token`. */
+  readonly username?: string;
   /** Remaining per-kind settings: project, projectKey, spaceKey, group, apiVersion. */
   readonly settings: Readonly<Record<string, string | undefined>>;
 }
@@ -32,6 +36,15 @@ export interface AdapterContext {
    */
   readonly fetchFn: typeof fetch;
   readonly dryRun: boolean;
+  /**
+   * The domain's configured `mapping` block.
+   *
+   * Opaque to the orchestrator and typed by whichever adapter consumes it --
+   * a work-item target parses it as `WorkItemMapping`. It lives here because
+   * mapping is per *domain*, not per system: the same Jira instance can be the
+   * target of two migrations with different type maps.
+   */
+  readonly mapping: Readonly<Record<string, unknown>>;
 }
 
 export interface AdapterDescriptor {

@@ -233,12 +233,32 @@ describe('validate command, v2 config', () => {
     expect(createAdoClient).toHaveBeenCalledTimes(2);
   });
 
-  // Now that the registry is real, naming a system this build cannot serve is a
-  // hard error rather than a tolerated warning.
+  // Jira is registered as a workItems target from phase 5 onward, so this
+  // pairing is now valid rather than rejected.
+  it('accepts Azure DevOps to Jira for work items', async () => {
+    await run(writeConfig(V2_JIRA_CONFIG), '--offline');
+    expect(messages(info)).toContain('All referenced credentials resolved');
+  });
+
+  // Confluence has no adapter until phase 6, so naming it is still a hard error.
   it('rejects a target whose kind has no adapter in this build', async () => {
-    await expect(run(writeConfig(V2_JIRA_CONFIG), '--offline')).rejects.toThrow(
-      /has no target adapter for domain "workItems"/,
-    );
+    const bad = writeConfig({
+      version: 2,
+      systems: {
+        'Azure DevOps Cloud': {
+          baseUrl: 'https://dev.azure.com/gps-aie-devops',
+          project: 'AIE',
+          auth: { type: 'pat', tokenEnvVar: 'ADO_SOURCE_PAT' },
+        },
+        Confluence: {
+          baseUrl: 'https://confluence.example.army.mil',
+          spaceKey: 'AIE',
+          auth: { type: 'bearer', tokenEnvVar: 'CONFLUENCE_TOKEN' },
+        },
+      },
+      domains: { wiki: { source: 'Azure DevOps Cloud', target: 'Confluence' } },
+    });
+    await expect(run(bad, '--offline')).rejects.toThrow(/no source adapter for domain "wiki"/);
   });
 
   it('rejects a v2 config whose domain names an undefined system', async () => {

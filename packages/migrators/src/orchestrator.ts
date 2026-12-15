@@ -93,12 +93,15 @@ export interface RunMigrationOptions {
 }
 
 function connectionFor(system: NormalizedSystem, token: string): SystemConnection {
+  const username = system.auth.type === 'basic' ? system.auth.username : undefined;
   return {
     systemName: system.name,
     kind: system.kind,
     baseUrl: system.baseUrl,
     ...(system.deployment !== undefined ? { deployment: system.deployment } : {}),
     token,
+    authScheme: system.auth.type,
+    ...(username !== undefined ? { username } : {}),
     settings: system.settings,
   };
 }
@@ -107,7 +110,7 @@ function contextFor(
   system: NormalizedSystem,
   token: string,
   role: 'source' | 'target',
-  domain: string,
+  domain: NormalizedDomain,
   options: RunMigrationOptions,
   dryRun: boolean,
 ): AdapterContext {
@@ -115,9 +118,10 @@ function contextFor(
   return {
     systemName: system.name,
     connection: connectionFor(system, token),
-    logger: options.logger.child({ domain, role, system: system.name }),
+    logger: options.logger.child({ domain: domain.domain, role, system: system.name }),
     fetchFn: dryRun ? createDryRunGuard(base) : base,
     dryRun,
+    mapping: domain.mapping,
   };
 }
 
@@ -214,22 +218,8 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
     }
 
     // --- preflight ----------------------------------------------------------
-    const sourceCtx = contextFor(
-      sourceSystem,
-      sourceToken,
-      'source',
-      domain.domain,
-      options,
-      dryRun,
-    );
-    const targetCtx = contextFor(
-      targetSystem,
-      targetToken,
-      'target',
-      domain.domain,
-      options,
-      dryRun,
-    );
+    const sourceCtx = contextFor(sourceSystem, sourceToken, 'source', domain, options, dryRun);
+    const targetCtx = contextFor(targetSystem, targetToken, 'target', domain, options, dryRun);
 
     const [sourcePreflight, targetPreflight] = await Promise.all([
       source.preflight(sourceCtx),
