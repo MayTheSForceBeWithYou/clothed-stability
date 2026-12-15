@@ -1,0 +1,100 @@
+# Implementation plan
+
+Living tracker for building the architecture in [`SPEC.md`](../SPEC.md). Updated as
+work progresses — each step is checked off only when its verification passes.
+
+| | |
+|---|---|
+| **Current phase** | Phase 1 — canonical models, adapter interfaces, registry |
+| **Branch** | `phase1CanonicalModels` |
+| **Started from** | `b004a1e` on `main` |
+| **Status** | In progress |
+
+Legend: `[ ]` not started · `[~]` in progress · `[x]` done and verified · `[!]` blocked
+
+---
+
+## Inputs
+
+- [`SPEC.md`](../SPEC.md) — the design. Phase list in §17; phase 1 deliverables and
+  exit criteria quoted below.
+- [`docs/JIRA_SETUP_GUIDE.md`](JIRA_SETUP_GUIDE.md) — target-side research against
+  the real AIE project. Not required for phase 1, but its measurements already
+  change priorities (see "What the Jira guide changes" below).
+- Tag `journal-reference` (`b7977fb`) — ID-mapping store to port in phase 4.
+
+### What the Jira guide changes
+
+Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
+
+| Measure | Value | Consequence |
+|---|---|---|
+| Work items | **64,455** | Streaming `AsyncIterable` extract is non-negotiable, not a nicety. Confirms SPEC §7.2. |
+| Comments | **120,587** | Comments are a second write pass at ~2x item volume. |
+| Items with attachments | **~9,000** (extrapolated from a recent-biased 200-item sample) | Must stream, never buffer. Measure properly before phase 5. |
+| Work item types | **23** | The type map is large; `onUnmappedType: "fail"` is the right default. |
+| Distinct tags | **431** | Tag handling must be set-based, not list-based. |
+| Teams / area nodes | **51 / 66** | Area-path strategy matters more than assumed. |
+| Dominant relation | **ArtifactLink** (1,862 per 200 items) — commits, PRs, builds, branches | Mostly no Jira equivalent. `CanonicalLink` must carry them so they are *reported*, not silently dropped. |
+| Test-management items | **11,731** (18%) as *work item types* | Test Case/Suite/Plan are work items in ADO, blurring the `workItems` / `testPlans` domain boundary. Raised as a new question below. |
+| Hierarchy depth | Epic > Feature > Story/Enabler > Task (4 levels) | Exceeds Jira's standard 3 without Advanced Roadmaps — SPEC §11.1's flattening risk is real here, not theoretical. |
+
+---
+
+## Phase 1
+
+> **Deliverables:** canonical models (§8) and `RunItemStatus` (§12.2);
+> `SourceAdapter` / `TargetAdapter` / `AdapterContext` / `DomainCapabilities` /
+> `AdapterRegistry` (§7); `WorkItem` → `AdoWorkItem` moved into `ado-client`,
+> re-exported from `core` as a deprecated alias; contract-suite scaffolding for
+> `workItems` source and target; **L11 fixed**.
+>
+> **Exit criteria:** registry resolves a registered stub adapter; contract suite
+> runs against a fake adapter; existing 108 tests still pass; `clearFields` with a
+> reference name verifiably applies.
+
+### Steps
+
+- [~] **1. Plan document** — this file, committed first so progress is reviewable.
+- [ ] **2. Names and run status** — `DOMAIN_NAMES`, `SYSTEM_KINDS`, `RunItemStatus`
+      in `packages/core/src/canonical/`. Verify: exported, typecheck clean.
+- [ ] **3. Shared canonical primitives** — `CanonicalRef`, `RichText`,
+      `CanonicalUser`, `CanonicalAttachment`, `CanonicalComment`, `CanonicalLink`,
+      `CanonicalRevision`, `CanonicalEntity`. Verify: typecheck + unit tests for
+      the helpers.
+- [ ] **4. Per-domain canonical models** — `CanonicalWorkItem` complete; the other
+      five typed per §8.2. Verify: typecheck.
+- [ ] **5. Adapter interfaces** — `AdapterContext`, `PreflightReport`,
+      `SourceAdapter`, `TargetAdapter`, `DomainCapabilities`, `UpsertOutcome`,
+      `ExtractOptions`. Verify: a stub adapter compiles against them.
+- [ ] **6. Registry** — `buildRegistry`, `getSource`/`getTarget`/`list`/
+      `kindsSupporting`. Verify: **resolves a registered stub adapter** (exit
+      criterion 1); duplicate registration rejected; unknown lookups return
+      `undefined`.
+- [ ] **7. `WorkItem` → `AdoWorkItem`** — moved into `ado-client` carrying the raw
+      ADO `fields` bag; `core` re-exports a deprecated alias. Verify: existing 108
+      tests pass unchanged (exit criterion 3).
+- [ ] **8. L11 fix** — planner compares ADO reference names against the raw
+      `fields` bag. Verify: **`clearFields: ["System.Description"]` applies**
+      (exit criterion 4); `setFields` no-op detection works on reference names;
+      `README.md` defect note removed.
+- [ ] **9. Contract-suite scaffolding** — `runWorkItemSourceContract` /
+      `runWorkItemTargetContract` in `core/src/testing/`, plus in-memory fakes.
+      Verify: **suite runs green against a fake adapter** (exit criterion 2), and
+      fails when the fake violates an invariant.
+- [ ] **10. Close out** — full gate run, plan updated, PR opened.
+
+### Deviations from the spec
+
+None yet. Anything that turns up goes here with its reasoning, so SPEC.md and the
+code never silently disagree.
+
+### New questions raised during implementation
+
+- **Q15 (new).** ADO models Test Plan / Test Suite / Test Case as **work item
+  types** — 11,731 items, 18% of AIE. SPEC.md treats `workItems` and `testPlans`
+  as separate domains. Does the `workItems` source adapter exclude the five
+  test-management types (leaving them to `testPlans`), or migrate them as
+  ordinary issues? Default taken for now: **exclude them from `workItems`** and
+  let `testPlans` own them, since migrating a Test Case as a Jira Story would be
+  hard to undo. Needs confirmation with Q10.
