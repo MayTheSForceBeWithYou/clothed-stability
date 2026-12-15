@@ -12,6 +12,7 @@ export type {
   JiraStatus,
   JiraCreateMeta,
   JiraCreateMetaField,
+  JiraIssueLinkType,
 } from './types.js';
 
 export { createJiraWorkItemTarget, toJiraFields } from './work-item-target.js';

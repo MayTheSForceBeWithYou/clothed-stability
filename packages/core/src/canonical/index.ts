@@ -60,6 +60,10 @@ export type {
 
 export { noCapabilities } from './adapter.js';
 export type {
+  AttachmentContent,
+  LinkPassEntry,
+  LinkPassResult,
+  TargetIdResolver,
   SystemConnection,
   AdapterContext,
   AdapterDescriptor,

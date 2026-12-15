@@ -3,7 +3,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MigrationJournal, parseConfig } from '@clothed-stability/core';
-import type { NormalizedConfig } from '@clothed-stability/core';
+import type {
+  AdapterContext,
+  CanonicalAttachment,
+  LinkPassEntry,
+  LinkPassResult,
+  NormalizedConfig,
+  PreflightReport,
+  SourceAdapter,
+  TargetAdapter,
+  TargetIdResolver,
+  UpsertOutcome,
+} from '@clothed-stability/core';
 import { createAdoWorkItemSource, createAdoWorkItemTarget } from '@clothed-stability/ado-client';
 import type { AdoWorkItem, IAdoClient } from '@clothed-stability/ado-client';
 import { buildRegistry } from '@clothed-stability/core';
@@ -577,5 +588,126 @@ describe('resume (exit criterion)', () => {
 
     expect(target.creates).toHaveLength(0);
     expect(report.domains[0]?.counts.unchanged).toBe(3);
+  });
+});
+
+describe('attachment content and the link pass', () => {
+  interface Recorded {
+    readonly linkCalls: { targetId: string; resolved: (string | undefined)[] }[];
+    readonly fetched: string[];
+  }
+
+  interface Pair {
+    readonly source: SourceAdapter<unknown>;
+    readonly target: TargetAdapter<unknown>;
+  }
+
+  function adapterPair(recorded: Recorded, items: readonly AdoWorkItem[]): Pair {
+    const captured = capturingClient(items);
+    const base = createAdoWorkItemSource({ clientFactory: () => captured.client });
+
+    const source: SourceAdapter<unknown> = {
+      ...(base as unknown as SourceAdapter<unknown>),
+      // Only the source can authenticate for its own content.
+      openAttachment: (_ctx: AdapterContext, attachment: CanonicalAttachment) => {
+        recorded.fetched.push(attachment.name);
+        return Promise.resolve({ name: attachment.name, bytes: new Uint8Array([1]) });
+      },
+    };
+
+    const target: TargetAdapter<unknown> = {
+      descriptor: { kind: 'jira', domain: 'workItems', role: 'target' },
+      capabilities: {
+        ...createAdoWorkItemTarget().capabilities,
+        links: true,
+        attachments: true,
+        comments: true,
+      },
+      preflight: (): Promise<PreflightReport> =>
+        Promise.resolve({ ok: true, problems: [], warnings: [] }),
+      upsert: (ctx: AdapterContext, item: unknown): Promise<UpsertOutcome> => {
+        const ref = (item as { ref: { id: string } }).ref;
+        // Proves the orchestrator bound the source's opener into this context.
+        if (ctx.fetchAttachment !== undefined) recorded.fetched.push(`bound:${ref.id}`);
+        return Promise.resolve({ action: 'created', targetId: `AIE-${ref.id}` });
+      },
+      linkPass: (
+        _ctx: AdapterContext,
+        entries: readonly LinkPassEntry[],
+        resolve: TargetIdResolver,
+      ): Promise<LinkPassResult> => {
+        for (const entry of entries) {
+          recorded.linkCalls.push({
+            targetId: entry.targetId,
+            resolved: entry.links.map((link) => resolve(link.target)),
+          });
+        }
+        return Promise.resolve({ created: entries.length, skipped: 0, warnings: [] });
+      },
+    };
+
+    return { source, target };
+  }
+
+  function linked(id: number, relatedTo: number): AdoWorkItem {
+    return {
+      ...adoItem(id),
+      relations: [
+        {
+          rel: 'System.LinkTypes.Related',
+          url: `https://dev.azure.com/org/_apis/wit/workItems/${String(relatedTo)}`,
+        },
+        {
+          rel: 'ArtifactLink',
+          url: 'vstfs:///Git/Commit/abc',
+          attributes: { name: 'Fixed in Commit' },
+        },
+      ],
+    };
+  }
+
+  async function runWith(recorded: Recorded, items: readonly AdoWorkItem[]): Promise<void> {
+    const config = v1Config();
+    const pair = adapterPair(recorded, items);
+    await runMigration({
+      config,
+      configPath: 'c.json',
+      registry: buildRegistry([]),
+      credentials: credentials(config),
+      logger: quietLogger(),
+      journal: freshJournal(),
+      createAdapters: () => pair,
+    });
+  }
+
+  it('binds the source attachment opener into the target context', async () => {
+    const recorded: Recorded = { linkCalls: [], fetched: [] };
+    await runWith(recorded, [adoItem(1)]);
+    expect(recorded.fetched).toContain('bound:1');
+  });
+
+  // A link's target may not exist when its source is migrated, so the pass has
+  // to run after everything is created.
+  it('runs the link pass after the main pass, resolving through the journal', async () => {
+    const recorded: Recorded = { linkCalls: [], fetched: [] };
+    await runWith(recorded, [linked(1, 2), adoItem(2)]);
+
+    expect(recorded.linkCalls).toHaveLength(1);
+    // Item 2 was migrated during the same run, so its target id resolves.
+    expect(recorded.linkCalls[0]).toEqual({ targetId: 'AIE-1', resolved: ['AIE-2'] });
+  });
+
+  // About 9 per item in the measured project, and never creatable in a target.
+  it('does not queue source-control links, which cannot be created anywhere', async () => {
+    const recorded: Recorded = { linkCalls: [], fetched: [] };
+    await runWith(recorded, [linked(1, 2), adoItem(2)]);
+    // The item had a Related link and an ArtifactLink; only the former is queued.
+    expect(recorded.linkCalls[0]?.resolved).toHaveLength(1);
+  });
+
+  it('skips the link pass entirely when nothing has links', async () => {
+    const recorded: Recorded = { linkCalls: [], fetched: [] };
+    await runWith(recorded, [adoItem(1)]);
+    expect(recorded.linkCalls).toEqual([]);
   });
 });

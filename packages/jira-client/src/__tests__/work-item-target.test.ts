@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { runWorkItemTargetContract } from '@clothed-stability/core/testing';
 import { createFakeContext, createFakeWorkItem } from '@clothed-stability/core/testing';
-import type { AdapterContext, CanonicalWorkItem } from '@clothed-stability/core';
+import type { AdapterContext, CanonicalWorkItem, LinkPassEntry } from '@clothed-stability/core';
 import type { IJiraClient, JiraIssue, JiraTransition } from '../types.js';
 import { createJiraWorkItemTarget, toJiraFields } from '../work-item-target.js';
 
@@ -35,6 +35,9 @@ interface FakeJira {
   readonly updateIssue: ReturnType<typeof vi.fn>;
   readonly transitionIssue: ReturnType<typeof vi.fn>;
   readonly getTransitions: ReturnType<typeof vi.fn>;
+  readonly addComment: ReturnType<typeof vi.fn>;
+  readonly addAttachment: ReturnType<typeof vi.fn>;
+  readonly createIssueLink: ReturnType<typeof vi.fn>;
 }
 
 interface FakeJiraOptions {
@@ -93,7 +96,29 @@ function fakeJira(options: FakeJiraOptions = {}): FakeJira {
       ),
   );
 
+  const addComment = vi.fn(() => {
+    writes += 1;
+    return Promise.resolve();
+  });
+  const addAttachment = vi.fn(() => {
+    writes += 1;
+    return Promise.resolve();
+  });
+  const createIssueLink = vi.fn(() => {
+    writes += 1;
+    return Promise.resolve();
+  });
+
   const client = {
+    addComment,
+    addAttachment,
+    createIssueLink,
+    getIssueLinkTypes: vi.fn(() =>
+      Promise.resolve([
+        { id: '1', name: 'Relates', inward: 'relates to', outward: 'relates to' },
+        { id: '2', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' },
+      ]),
+    ),
     serverInfo: vi.fn(() =>
       Promise.resolve({
         version: '9.12.4',
@@ -131,6 +156,9 @@ function fakeJira(options: FakeJiraOptions = {}): FakeJira {
     updateIssue,
     transitionIssue,
     getTransitions,
+    addComment,
+    addAttachment,
+    createIssueLink,
   };
 }
 
@@ -530,5 +558,295 @@ describe('dropped content', () => {
     expect(outcome.warnings?.join(' ')).toContain(
       "Jira's changelog is system-generated and cannot be recreated",
     );
+  });
+});
+
+describe('comments', () => {
+  const withComment = (): CanonicalWorkItem =>
+    createFakeWorkItem('src', '1', {
+      type: 'Task',
+      state: 'Active',
+      comments: [
+        {
+          sourceId: 'c1',
+          author: { displayName: 'Alice Example', uniqueName: 'alice@example.mil' },
+          createdAt: new Date('2026-02-03T04:05:06Z'),
+          body: { format: 'html', value: '<p>Looks good</p>' },
+        },
+      ],
+    });
+
+  it('writes each comment', async () => {
+    const jira = fakeJira();
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+
+    await target.upsert(jiraContext(), withComment(), undefined);
+    expect(jira.addComment).toHaveBeenCalledTimes(1);
+  });
+
+  // Jira attributes every comment to the authenticating account, so the original
+  // author and date have to survive in the body itself.
+  it('prefixes the original author and date, since Jira cannot attribute it', async () => {
+    const jira = fakeJira();
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+
+    await target.upsert(jiraContext(), withComment(), undefined);
+
+    const [, body] = jira.addComment.mock.calls[0] as [string, string];
+    expect(body).toContain('alice@example.mil');
+    expect(body).toContain('2026-02-03');
+    expect(body).toContain('<p>Looks good</p>');
+  });
+
+  it('records a comment failure as a warning without failing the item', async () => {
+    const jira = fakeJira();
+    jira.addComment.mockRejectedValueOnce(new Error('comment rejected'));
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+
+    const outcome = await target.upsert(jiraContext(), withComment(), undefined);
+
+    expect(outcome.action).toBe('created');
+    expect(outcome.warnings?.join(' ')).toContain('comment c1 could not be added');
+  });
+
+  it('no longer reports comments as dropped', async () => {
+    const jira = fakeJira();
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+    const outcome = await target.upsert(jiraContext(), withComment(), undefined);
+    expect(outcome.warnings ?? []).not.toContain(expect.stringContaining('dropped 1 comment(s)'));
+  });
+});
+
+describe('attachments', () => {
+  function withAttachment(sizeBytes?: number): CanonicalWorkItem {
+    return createFakeWorkItem('src', '1', {
+      type: 'Task',
+      state: 'Active',
+      attachments: [
+        {
+          name: 'spec.pdf',
+          sourceUrl: 'https://dev.azure.com/org/_apis/wit/attachments/g',
+          ...(sizeBytes !== undefined ? { sizeBytes } : {}),
+        },
+      ],
+    });
+  }
+
+  function contextWithContent(bytes = new Uint8Array([1, 2, 3])): AdapterContext {
+    return jiraContext({
+      fetchAttachment: () =>
+        Promise.resolve({ name: 'spec.pdf', contentType: 'application/pdf', bytes }),
+    });
+  }
+
+  it('fetches content from the source and uploads it', async () => {
+    const jira = fakeJira();
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+
+    await target.upsert(contextWithContent(), withAttachment(), undefined);
+
+    expect(jira.addAttachment).toHaveBeenCalledTimes(1);
+    const [, name, bytes, contentType] = jira.addAttachment.mock.calls[0] as [
+      string,
+      string,
+      Uint8Array,
+      string,
+    ];
+    expect(name).toBe('spec.pdf');
+    expect(bytes.byteLength).toBe(3);
+    expect(contentType).toBe('application/pdf');
+  });
+
+  // A target adapter holds only its own credentials.
+  it('reports attachments as dropped when the source cannot supply content', async () => {
+    const jira = fakeJira();
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+
+    const outcome = await target.upsert(jiraContext(), withAttachment(), undefined);
+
+    expect(jira.addAttachment).not.toHaveBeenCalled();
+    expect(outcome.warnings?.join(' ')).toContain('the source cannot supply attachment content');
+  });
+
+  // One 60 MB video must not stop a 49,063-item migration.
+  it('skips an oversized attachment by its declared size, without downloading it', async () => {
+    const jira = fakeJira();
+    const fetchAttachment = vi.fn();
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+
+    const outcome = await target.upsert(
+      jiraContext({ fetchAttachment: fetchAttachment as never }),
+      withAttachment(60 * 1024 * 1024),
+      undefined,
+    );
+
+    expect(fetchAttachment).not.toHaveBeenCalled();
+    expect(jira.addAttachment).not.toHaveBeenCalled();
+    expect(outcome.warnings?.join(' ')).toContain('over the');
+  });
+
+  it('skips an attachment that turns out oversized only after download', async () => {
+    const jira = fakeJira();
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+
+    const outcome = await target.upsert(
+      contextWithContent(new Uint8Array(11 * 1024 * 1024)),
+      withAttachment(),
+      undefined,
+    );
+
+    expect(jira.addAttachment).not.toHaveBeenCalled();
+    expect(outcome.warnings?.join(' ')).toContain('over the limit');
+  });
+
+  it('records an upload failure without failing the item', async () => {
+    const jira = fakeJira();
+    jira.addAttachment.mockRejectedValueOnce(new Error('413 Payload Too Large'));
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+
+    const outcome = await target.upsert(contextWithContent(), withAttachment(), undefined);
+
+    expect(outcome.action).toBe('created');
+    expect(outcome.warnings?.join(' ')).toContain('spec.pdf" could not be migrated');
+  });
+});
+
+describe('link pass', () => {
+  const ref = (id: string): CanonicalWorkItem['ref'] => ({
+    system: 'Azure DevOps Cloud',
+    domain: 'workItems',
+    id,
+  });
+
+  function entry(targetId: string, links: CanonicalWorkItem['links']): LinkPassEntry {
+    return { source: ref('1'), targetId, links };
+  }
+
+  const relatedLink = (toId: string): CanonicalWorkItem['links'][number] => ({
+    kind: 'related',
+    target: ref(toId),
+  });
+
+  it('creates a link once both ends exist', async () => {
+    const jira = fakeJira();
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+
+    const result = await target.linkPass?.(
+      jiraContext(),
+      [entry('AIE-1', [relatedLink('2')])],
+      () => 'AIE-2',
+    );
+
+    expect(result?.created).toBe(1);
+    expect(jira.createIssueLink).toHaveBeenCalledWith('Relates', 'AIE-1', 'AIE-2', undefined);
+  });
+
+  // The reason a second pass exists at all.
+  it('reports a link whose target was never migrated rather than dropping it', async () => {
+    const jira = fakeJira();
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+
+    const result = await target.linkPass?.(
+      jiraContext(),
+      [entry('AIE-1', [relatedLink('99999')])],
+      () => undefined,
+    );
+
+    expect(result?.created).toBe(0);
+    expect(result?.skipped).toBe(1);
+    expect(result?.warnings.join(' ')).toContain('point outside the scope of this run');
+    expect(jira.createIssueLink).not.toHaveBeenCalled();
+  });
+
+  // Parent/child is a field in Jira, not a link.
+  it('reports hierarchy links as having no Jira link equivalent', async () => {
+    const jira = fakeJira();
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+
+    const result = await target.linkPass?.(
+      jiraContext(),
+      [entry('AIE-1', [{ kind: 'parent', target: ref('2') }])],
+      () => 'AIE-2',
+    );
+
+    expect(result?.created).toBe(0);
+    expect(result?.warnings.join(' ')).toContain('Parent/child is a field in Jira, not a link');
+  });
+
+  it('reverses direction for the kinds where Jira expects the opposite', async () => {
+    const jira = fakeJira();
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+
+    await target.linkPass?.(
+      jiraContext(),
+      [entry('AIE-1', [{ kind: 'blocked-by', target: ref('2') }])],
+      () => 'AIE-2',
+    );
+
+    // "AIE-2 blocks AIE-1", not the other way round.
+    expect(jira.createIssueLink).toHaveBeenCalledWith('Blocks', 'AIE-2', 'AIE-1', undefined);
+  });
+
+  it('writes nothing during a dry run but still counts the plan', async () => {
+    const jira = fakeJira();
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+
+    const result = await target.linkPass?.(
+      jiraContext({ dryRun: true }),
+      [entry('AIE-1', [relatedLink('2')])],
+      () => 'AIE-2',
+    );
+
+    expect(result?.created).toBe(1);
+    expect(jira.createIssueLink).not.toHaveBeenCalled();
+  });
+
+  it('records a failed link without aborting the pass', async () => {
+    const jira = fakeJira();
+    jira.createIssueLink.mockRejectedValueOnce(new Error('link type not found'));
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+
+    const result = await target.linkPass?.(
+      jiraContext(),
+      [entry('AIE-1', [relatedLink('2')]), entry('AIE-3', [relatedLink('4')])],
+      () => 'AIE-2',
+    );
+
+    expect(result?.created).toBe(1);
+    expect(result?.skipped).toBe(1);
+    expect(result?.warnings.join(' ')).toContain('link type not found');
+  });
+});
+
+describe('capabilities after the write side', () => {
+  it('claims comments, attachments and links, but never history', () => {
+    const target = createJiraWorkItemTarget();
+    expect(target.capabilities.comments).toBe(true);
+    expect(target.capabilities.attachments).toBe(true);
+    expect(target.capabilities.links).toBe(true);
+    // Jira's changelog is system-generated; claiming it would be a lie.
+    expect(target.capabilities.history).toBe(false);
+  });
+
+  it('still reports source-control links as dropped', async () => {
+    const jira = fakeJira();
+    const target = createJiraWorkItemTarget({ clientFactory: () => jira.client });
+
+    const outcome = await target.upsert(
+      jiraContext(),
+      createFakeWorkItem('src', '1', {
+        type: 'Task',
+        state: 'Active',
+        links: [
+          {
+            kind: 'commit',
+            target: { system: 'src', domain: 'workItems', id: 'vstfs:///Git/Commit/abc' },
+          },
+        ],
+      }),
+      undefined,
+    );
+
+    expect(outcome.warnings?.join(' ')).toContain('source-control link(s)');
   });
 });
