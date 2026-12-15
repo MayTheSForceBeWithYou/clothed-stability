@@ -1,8 +1,14 @@
-import { describeCredentialSource, isStatusAllowedForMode } from '@clothed-stability/core';
+import {
+  MigrationJournal,
+  contentHashOf,
+  describeCredentialSource,
+  isStatusAllowedForMode,
+} from '@clothed-stability/core';
 import type {
   AdapterContext,
   AdapterRegistry,
   DomainCapabilities,
+  MappingKey,
   NormalizedConfig,
   NormalizedDomain,
   NormalizedSystem,
@@ -66,6 +72,11 @@ export interface RunMigrationOptions {
    * guard, so the no-writes guarantee does not depend on adapter discipline.
    */
   readonly fetchFn?: typeof fetch;
+  /**
+   * ID-mapping journal. Defaults to `execution.journalPath`; injected by tests.
+   * A dry run loads it but never writes to it.
+   */
+  readonly journal?: MigrationJournal;
   /**
    * Overrides adapter resolution. Production resolves from the registry --
    * adapters are stateless and build their client from the context -- so this
@@ -134,6 +145,12 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
         `configured: ${config.domains.map((d) => d.domain).join(', ')}`,
     ]);
   }
+
+  // One journal for the whole run: the key carries the domain, so domains share
+  // a file without colliding.
+  const journal = options.journal ?? new MigrationJournal(config.execution.journalPath);
+  journal.load();
+  logger.info({ path: journal.path, mappings: journal.stats().total }, 'Loaded ID-mapping journal');
 
   const systemReports = new Map<string, SystemReport>();
   const domainReports: DomainReport[] = [];
@@ -255,9 +272,29 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
         const ref = (entity as { ref: { id: string }; title?: string }).ref;
         const title = (entity as { title?: string }).title;
 
+        const mappingKey: MappingKey = {
+          sourceSystem: sourceSystem.name,
+          domain: domain.domain,
+          sourceId: ref.id,
+        };
+        const hash = contentHashOf(entity);
+        const existing = journal.get(mappingKey);
+
         try {
-          // No journal yet, so nothing supplies an existing target id.
-          const outcome = await target.upsert(targetCtx, entity, undefined);
+          // The short-circuit that makes a second run a no-op: a known mapping
+          // whose content has not changed needs no call to the target at all.
+          if (existing !== undefined && existing.contentHash === hash) {
+            items.push({
+              sourceId: ref.id,
+              ...(title !== undefined ? { sourceTitle: title } : {}),
+              targetId: existing.targetId,
+              ...(existing.targetUrl !== undefined ? { targetUrl: existing.targetUrl } : {}),
+              status: 'unchanged',
+            });
+            return;
+          }
+
+          const outcome = await target.upsert(targetCtx, entity, existing?.targetId);
           const status = outcome.action as RunItemStatus;
 
           if (!isStatusAllowedForMode(status, dryRun)) {
@@ -268,6 +305,19 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
           }
 
           for (const warning of outcome.warnings ?? []) degradations.add(warning);
+
+          // A dry run must not touch the journal: writing it is a write.
+          if (!dryRun) {
+            journal.record(
+              mappingKey,
+              {
+                targetSystem: targetSystem.name,
+                targetId: outcome.targetId,
+                ...(outcome.targetUrl !== undefined ? { targetUrl: outcome.targetUrl } : {}),
+              },
+              { status, contentHash: hash },
+            );
+          }
 
           items.push({
             sourceId: ref.id,
@@ -313,6 +363,13 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
       { domain: domain.domain, ...countStatuses(items) },
       dryRun ? 'Domain preview complete' : 'Domain migration complete',
     );
+  }
+
+  // Compaction is cheap and keeps a long-lived journal from growing without
+  // bound across many re-runs. Atomic, so an interrupted compaction is harmless.
+  if (!dryRun && journal.needsCompaction()) {
+    journal.compact();
+    logger.debug({ path: journal.path }, 'Compacted ID-mapping journal');
   }
 
   return buildRunReport({

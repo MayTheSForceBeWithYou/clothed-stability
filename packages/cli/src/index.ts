@@ -5,6 +5,7 @@ import { registerValidateCommand } from './commands/validate.js';
 import { registerDryRunCommand } from './commands/dry-run.js';
 import { registerBulkUpdateCommand } from './commands/bulk-update.js';
 import { registerPluginsCommand } from './commands/plugins.js';
+import { registerJournalCommand } from './commands/journal.js';
 
 const program = new Command();
 
@@ -15,6 +16,7 @@ registerValidateCommand(program);
 registerDryRunCommand(program);
 registerBulkUpdateCommand(program);
 registerPluginsCommand(program);
+registerJournalCommand(program);
 
 // Command actions are async, and Commander does not handle their rejections.
 // Without this an invalid config file surfaces as an unhandled rejection with a

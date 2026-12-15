@@ -5,10 +5,10 @@ work progresses — each step is checked off only when its verification passes.
 
 | | |
 |---|---|
-| **Current phase** | Phase 3 complete. Next: phase 4 — ID mapping, idempotency, resume |
-| **Branch** | `phase3AdoAdapters` |
-| **Started from** | `54290d3` on `main` |
-| **Status** | Phase 3 complete — all 10 steps done, both exit criteria met (341 tests green, from 251) |
+| **Current phase** | Phase 4 complete. Next: phase 5 — Jira work-items target |
+| **Branch** | `phase4Journal` |
+| **Started from** | `6933b21` on `main` |
+| **Status** | Phase 4 complete — all 8 steps done, both exit criteria met (396 tests green, from 341) |
 
 Legend: `[ ]` not started · `[~]` in progress · `[x]` done and verified · `[!]` blocked
 
@@ -38,6 +38,63 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
 | Dominant relation | **ArtifactLink** (1,862 per 200 items) — commits, PRs, builds, branches | Mostly no Jira equivalent. `CanonicalLink` must carry them so they are *reported*, not silently dropped. |
 | Test-management items | **11,731** (18%) as *work item types* | Test Case/Suite/Plan are work items in ADO, blurring the `workItems` / `testPlans` domain boundary. Raised as a new question below. |
 | Hierarchy depth | Epic > Feature > Story/Enabler > Task (4 levels) | Exceeds Jira's standard 3 without Advanced Roadmaps — SPEC §11.1's flattening risk is real here, not theoretical. |
+
+---
+
+## Phase 4
+
+> **Deliverables:** `MappingKey` / `MappingRecord` with a composite key and
+> string ids (§12.3); append-only JSONL with compaction, atomic rewrite retained;
+> `journal inspect` with `--domain` / `--source-system`; orchestrator consults and
+> writes the journal, with a `contentHash` short-circuit.
+>
+> **Exit criteria:** running `migrate` twice against the same source creates
+> nothing the second time — closes L1 and L10. Killing a run mid-way and
+> restarting resumes without duplicating. Ported journal tests pass with
+> composite keys.
+
+### Steps
+
+- [x] **1. Plan update** — this section.
+- [x] **2. Journal store** — port from tag `journal-reference` with the three
+      required changes: string ids, composite `(sourceSystem, domain, sourceId)`
+      key, append-only JSONL persistence. Verify: the ported 23-test suite passes
+      with composite keys; ids colliding across domains stay separate.
+- [x] **3. Durability** — append per batch, compaction via the retained atomic
+      temp-file rewrite, tolerant load of a truncated tail. Verify: a half-written
+      final line is skipped rather than failing the load.
+- [x] **4. `contentHash`** — stable hash of the canonical entity so an unchanged
+      item short-circuits before the target is called.
+- [x] **5. Orchestrator integration** — look up the mapping, pass
+      `existingTargetId`, record the outcome. Verify: **a second run creates
+      nothing** (exit criterion).
+- [x] **6. Resume** — restart after an interrupted run continues without
+      duplicating. Verify: kill mid-stream, restart, assert no duplicate writes.
+- [x] **7. `journal inspect`** — ported from the tag, with `--domain` and
+      `--source-system` filters now that the key is composite.
+- [x] **8. Close out** — full gate, plan updated, PR.
+
+### Phase 4 exit criteria — evidence
+
+| Criterion | Evidence |
+|---|---|
+| Running `migrate` twice creates nothing the second time | `orchestrator.test.ts`, "running twice against the same source creates nothing the second time": 3 created then 3 unchanged, 0 writes. A companion test asserts the target adapter is not called **at all** on the second run. |
+| An interrupted run resumes without duplicating | "an interrupted run resumes without duplicating what it already wrote": killed after 2 of 3, reloaded from disk, 1 created and 2 unchanged |
+| Ported journal tests pass with composite keys | `journal.test.ts` — 36 tests, including the collisions the flat key allowed |
+
+### Phase 4 deviations from the spec
+
+- **The short-circuit skips the target entirely, not just the write.** A known
+  mapping whose `contentHash` is unchanged returns `unchanged` without calling
+  `upsert`. The ADO target would otherwise issue a read to decide the same thing,
+  so this removes one request per already-migrated item -- at 64,455 items that
+  is the difference between a cheap re-run and an expensive one.
+- **A dry run loads the journal but never writes to it.** Writing it is a write,
+  and a previewed mapping would make the next live run skip items it never
+  actually migrated. Tested both ways.
+- **Compaction runs at the end of a live run, not on load.** Compacting on load
+  would rewrite the file before the run that might be interrupted, which is the
+  worst moment to touch it.
 
 ---
 
