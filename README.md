@@ -248,6 +248,24 @@ Type and status mapping is per domain:
 }
 ```
 
+#### What is extracted from Azure DevOps
+
+Work items carry their title, type, state, description, tags, assignee,
+area/iteration paths, custom fields, **parent relationship, links, attachments and
+comments**. Relations arrive with the work item itself (`$expand=all`), so links
+and attachments cost no extra requests; comments need one request per item and
+are skipped when `System.CommentCount` is 0.
+
+Attachment *content* is not downloaded during extraction — only the source URL is
+recorded, so bytes stream at load time rather than buffering thousands of files.
+
+Revision history is **not** extracted: no target can recreate a changelog, so
+there is no consumer for it.
+
+> Because the source now provides comments, links and attachments that **no
+> target writes yet**, every run reports a capability gap naming exactly what is
+> dropped. The loss is recorded per run rather than silent.
+
 **Jira cannot create an issue in an arbitrary status.** Each issue is created in
 its workflow's initial status and then transitioned. A status the workflow cannot
 reach is a hard error naming the statuses it *can* reach — add an

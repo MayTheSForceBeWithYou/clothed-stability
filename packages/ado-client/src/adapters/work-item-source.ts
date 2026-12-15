@@ -8,7 +8,9 @@ import type {
   SourceAdapter,
 } from '@clothed-stability/core';
 import type { IAdoClient } from '../types.js';
+import type { AdoWorkItem } from '../work-item.js';
 import { toCanonicalWorkItem } from './mapping.js';
+import { commentCountOf, mapComments, mapRelations } from './relations.js';
 import { clientFromContext, projectFromContext } from './context.js';
 
 /**
@@ -45,9 +47,19 @@ export interface AdoWorkItemSourceOptions {
 function sourceCapabilities(): DomainCapabilities {
   return {
     ...noCapabilities(),
+    // Relations arrive with every work item read, so links, attachments and the
+    // parent relationship cost no extra requests.
+    links: true,
+    attachments: true,
+    hierarchy: true,
+    // One extra request per item that has any, skipped when System.CommentCount
+    // is 0.
+    comments: true,
     // Unmapped fields are preserved in `extensions` rather than discarded.
     customFields: true,
     dryRunPreflight: true,
+    // `revisions` stays unimplemented: no target can recreate a changelog, so
+    // extracting history would have no consumer. Declared false, not claimed.
   };
 }
 
@@ -95,6 +107,35 @@ export function createAdoWorkItemSource(
         project,
       };
 
+      /**
+       * Builds one canonical item, fetching comments only when the work item
+       * reports having some. At 64,455 items an unconditional fetch would add
+       * 64,455 requests to retrieve 120,587 comments, most of them from the
+       * minority of items that actually have any.
+       */
+      async function toCanonical(item: AdoWorkItem): Promise<CanonicalWorkItem> {
+        const relations = mapRelations(item.relations, ctx.systemName);
+
+        const commentCount = commentCountOf(item.fields);
+        const comments =
+          commentCount > 0 ? mapComments(await client.getWorkItemComments(project, item.id)) : [];
+
+        if (relations.unrecognised.length > 0) {
+          ctx.logger.warn(
+            { sourceId: item.id, relations: relations.unrecognised },
+            'Unrecognised ADO relation type; reported but not mapped',
+          );
+        }
+
+        return toCanonicalWorkItem(item, {
+          ...toCanonicalOptions,
+          links: relations.links,
+          attachments: relations.attachments,
+          ...(relations.parent !== undefined ? { parent: relations.parent } : {}),
+          comments,
+        });
+      }
+
       return (async function* (): AsyncGenerator<CanonicalWorkItem> {
         if (extractOptions.ids !== undefined) {
           // Targeted re-run or resume: fetch exactly these, in batches.
@@ -106,7 +147,7 @@ export function createAdoWorkItemSource(
             const batch = numeric.slice(i, i + chunkSize);
             const items = await client.getWorkItemsByIds(project, batch);
             for (const item of items) {
-              yield toCanonicalWorkItem(item, toCanonicalOptions);
+              yield await toCanonical(item);
             }
           }
           return;
@@ -120,7 +161,7 @@ export function createAdoWorkItemSource(
 
           const items = await client.getWorkItemsByIds(project, ids);
           for (const item of items) {
-            yield toCanonicalWorkItem(item, toCanonicalOptions);
+            yield await toCanonical(item);
           }
 
           const highest = ids[ids.length - 1];

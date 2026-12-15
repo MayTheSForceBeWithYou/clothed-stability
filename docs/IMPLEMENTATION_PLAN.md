@@ -5,10 +5,10 @@ work progresses — each step is checked off only when its verification passes.
 
 | | |
 |---|---|
-| **Current phase** | Phase 5 complete. Next: extract comments/links/attachments from ADO, then phase 6 |
-| **Branch** | `phase5JiraTarget` |
-| **Started from** | `b8b32d0` on `main` |
-| **Status** | Phase 5 complete — all 8 steps done, exit criteria met (452 tests green, from 396) |
+| **Current phase** | Interlude complete. Next: write comments/links/attachments to Jira, or phase 6 |
+| **Branch** | `adoRichExtraction` |
+| **Started from** | `f4fba1a` on `main` |
+| **Status** | Extraction interlude complete (480 tests green, from 452). Work items extract end to end. |
 
 Legend: `[ ]` not started · `[~]` in progress · `[x]` done and verified · `[!]` blocked
 
@@ -38,6 +38,57 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
 | Dominant relation | **ArtifactLink** (1,862 per 200 items) — commits, PRs, builds, branches | Mostly no Jira equivalent. `CanonicalLink` must carry them so they are *reported*, not silently dropped. |
 | Test-management items | **11,731** (18%) as *work item types* | Test Case/Suite/Plan are work items in ADO, blurring the `workItems` / `testPlans` domain boundary. Raised as a new question below. |
 | Hierarchy depth | Epic > Feature > Story/Enabler > Task (4 levels) | Exceeds Jira's standard 3 without Advanced Roadmaps — SPEC §11.1's flattening risk is real here, not theoretical. |
+
+---
+
+## Interlude: ADO comments, links and attachments
+
+Not a numbered SPEC phase. It closes the gap phase 5 exposed: the Jira target
+could not write comments, links or attachments because **the ADO source never
+extracted them**, so `CanonicalWorkItem` always arrived with those arrays empty.
+Doing this before phase 6 finishes the work-items domain end to end instead of
+leaving three domains half-done.
+
+Scale, from `docs/JIRA_SETUP_GUIDE.md`: **120,587 comments** across 64,455 items,
+roughly **9,000 items with attachments**, and **ArtifactLink** as the dominant
+relation (1,862 per 200 sampled items).
+
+### Steps
+
+- [x] **1. Plan update** — this section.
+- [x] **2. Relations** — `$expand=all` already returns them and the client throws
+      them away, so links and attachments cost **zero extra requests**. Surface
+      `relations` on `AdoWorkItem`.
+- [x] **3. Relation mapping** — ADO `rel` values to `CanonicalLinkKind`,
+      `AttachedFile` to `CanonicalAttachment`, `Hierarchy-Reverse` to `parent`.
+      Verify: every relation type in the measured project maps or is reported.
+- [x] **4. Comments** — `GET /workItems/{id}/comments`. One request per item, so
+      it is skipped when `System.CommentCount` is 0. Verify: no request for an
+      item with no comments.
+- [x] **5. Capabilities** — the source now declares `comments`, `links`,
+      `attachments` and `hierarchy`. Verify: the orchestrator reports a gap,
+      because neither target writes them yet.
+- [x] **6. Close out** — full gate, plan updated, PR.
+
+### What this leaves
+
+`CanonicalWorkItem` now arrives fully populated from Azure DevOps. **No target
+writes comments, links or attachments yet**, so an ADO-to-ADO or ADO-to-Jira run
+reports a capability gap listing exactly what is dropped. That is the honest
+state: the loss is recorded per run rather than silent.
+
+The natural next step is the Jira *write* side -- comments via
+`POST /issue/{key}/comment`, links via `/issueLink` resolved through the journal
+in a second pass, attachments streamed to `/issue/{key}/attachments`.
+
+### Notes
+
+- **Attachment *content* is not downloaded.** `CanonicalAttachment` carries the
+  source URL; bytes are streamed at load time so nothing buffers ~9,000 files.
+- **This makes ADO-to-ADO report capability gaps it did not before.** That is
+  correct: the source genuinely provides content neither target can write.
+  `onCapabilityGap` defaults to `warn`, so runs continue and the loss is recorded
+  rather than silent.
 
 ---
 

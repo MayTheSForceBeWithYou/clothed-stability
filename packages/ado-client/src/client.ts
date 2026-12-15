@@ -1,9 +1,20 @@
-import type { AdoWorkItem, AdoWorkItemType, AdoProject } from './work-item.js';
+import type {
+  AdoComment,
+  AdoProject,
+  AdoRelation,
+  AdoWorkItem,
+  AdoWorkItemType,
+} from './work-item.js';
 import type { IAdoClient, AdoClientOptions, CreateAdoClientOptions } from './types.js';
 import type { Logger } from '@clothed-stability/utils';
 import { createLogger } from '@clothed-stability/utils';
 
 const API_VERSION = '7.1';
+/**
+ * The work item comments endpoint is still preview in 7.1, so it carries its
+ * own version rather than silently sending an unsupported one.
+ */
+const COMMENTS_API_VERSION = '7.1-preview.4';
 const BATCH_SIZE = 200;
 
 interface AdoWorkItemRef {
@@ -32,6 +43,8 @@ interface AdoWorkItemFields {
 interface AdoWorkItemDetail {
   id: number;
   fields: AdoWorkItemFields;
+  /** Present because every read uses `$expand=all`. */
+  relations?: AdoRelation[];
 }
 
 interface AdoBatchResponse {
@@ -96,6 +109,7 @@ function mapFields(item: AdoWorkItemDetail): AdoWorkItem {
     // Every field ADO returned, keyed by reference name. Callers driven by a
     // user-supplied field list must read this, not the camelCase view above.
     fields: { ...f },
+    ...(item.relations !== undefined ? { relations: item.relations } : {}),
   };
 }
 
@@ -187,6 +201,37 @@ export class AdoClient implements IAdoClient {
 
     this.logger.info({ count: ids.length }, 'Fetching work item details');
     return this.getWorkItemsByIds(projectName, ids);
+  }
+
+  async getWorkItemComments(projectName: string, id: number): Promise<AdoComment[]> {
+    const enc = encodeURIComponent(projectName);
+    const response = await this.request<{ comments?: unknown }>(
+      'GET',
+      `${enc}/_apis/wit/workItems/${String(id)}/comments` + `?api-version=${COMMENTS_API_VERSION}`,
+    );
+
+    const comments = Array.isArray(response.comments) ? response.comments : [];
+    return comments.flatMap((entry): AdoComment[] => {
+      const raw = entry as {
+        id?: unknown;
+        text?: unknown;
+        createdBy?: unknown;
+        createdDate?: unknown;
+        modifiedDate?: unknown;
+      };
+      if (typeof raw.text !== 'string') return [];
+      return [
+        {
+          id: typeof raw.id === 'number' ? raw.id : 0,
+          text: raw.text,
+          ...(typeof raw.createdBy === 'object' && raw.createdBy !== null
+            ? { createdBy: raw.createdBy as Record<string, unknown> }
+            : {}),
+          ...(typeof raw.createdDate === 'string' ? { createdDate: raw.createdDate } : {}),
+          ...(typeof raw.modifiedDate === 'string' ? { modifiedDate: raw.modifiedDate } : {}),
+        },
+      ];
+    });
   }
 
   async queryWorkItemIdsAfter(

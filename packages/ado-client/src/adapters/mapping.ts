@@ -1,4 +1,12 @@
-import type { CanonicalUser, CanonicalWorkItem, RichText } from '@clothed-stability/core';
+import type {
+  CanonicalAttachment,
+  CanonicalComment,
+  CanonicalLink,
+  CanonicalRef,
+  CanonicalUser,
+  CanonicalWorkItem,
+  RichText,
+} from '@clothed-stability/core';
 import type { AdoWorkItem } from '../work-item.js';
 
 /**
@@ -101,13 +109,22 @@ export interface ToCanonicalOptions {
   /** Organization base URL, used to build a human-navigable source URL. */
   readonly baseUrl?: string;
   readonly project?: string;
+  /** Mapped relations, when the caller has extracted them. */
+  readonly links?: readonly CanonicalLink[];
+  readonly attachments?: readonly CanonicalAttachment[];
+  readonly parent?: CanonicalRef;
+  /** Mapped comments, when the caller has fetched them. */
+  readonly comments?: readonly CanonicalComment[];
 }
 
 /**
  * Azure DevOps work item to canonical.
  *
- * Links, comments, attachments and revisions are intentionally empty: this
- * adapter does not extract them yet, and its declared capabilities say so.
+ * Links, attachments, parent and comments come from the caller, because
+ * relations arrive with the work item while comments need their own request --
+ * the source adapter decides whether that request is worth making. `revisions`
+ * stays empty: no target can recreate a changelog, so extracting history has no
+ * consumer yet.
  */
 export function toCanonicalWorkItem(
   item: AdoWorkItem,
@@ -160,9 +177,10 @@ export function toCanonicalWorkItem(
     ...(areaPath !== undefined ? { areaPath } : {}),
     ...(iterationPath !== undefined ? { iterationPath } : {}),
     ...(typeof priority === 'number' ? { priority } : {}),
-    links: [],
-    comments: [],
-    attachments: [],
+    ...(options.parent !== undefined ? { parent: options.parent } : {}),
+    links: options.links ?? [],
+    comments: options.comments ?? [],
+    attachments: options.attachments ?? [],
     revisions: [],
     ...(Object.keys(extensions).length > 0 ? { extensions } : {}),
   };
