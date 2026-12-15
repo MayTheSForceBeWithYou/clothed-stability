@@ -5,10 +5,10 @@ work progresses — each step is checked off only when its verification passes.
 
 | | |
 |---|---|
-| **Current phase** | Phase 1 — canonical models, adapter interfaces, registry |
+| **Current phase** | Phase 1 complete. Next: phase 2 — config v2 and v1 compatibility |
 | **Branch** | `phase1CanonicalModels` |
 | **Started from** | `b004a1e` on `main` |
-| **Status** | In progress — steps 1-8 of 10 done (146 tests green) |
+| **Status** | Phase 1 complete — all 10 steps done, all 4 exit criteria met (186 tests green, from 108) |
 
 Legend: `[ ]` not started · `[~]` in progress · `[x]` done and verified · `[!]` blocked
 
@@ -53,6 +53,15 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
 > runs against a fake adapter; existing 108 tests still pass; `clearFields` with a
 > reference name verifiably applies.
 
+### Exit criteria — evidence
+
+| Criterion | Evidence |
+|---|---|
+| Registry resolves a registered stub adapter | `packages/core/src/__tests__/registry.test.ts`, "resolves a registered source adapter" (+16 more) |
+| Contract suite runs against a fake adapter | `packages/core/src/__tests__/work-item-contract.test.ts` -- the suite runs 4 times (2 source harnesses, 2 target harnesses), 40 assertions |
+| Existing 108 tests still pass | 186 tests pass; the pre-existing suites are unchanged apart from fixtures gaining the raw `fields` bag |
+| `clearFields` with a reference name verifiably applies | `planner.test.ts`, "applies clearFields for a reference-named field that holds a value". Proven by re-introducing the original comparison: 3 tests fail, including this one |
+
 ### Steps
 
 - [x] **1. Plan document** — this file, committed first so progress is reviewable.
@@ -78,11 +87,11 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
       `fields` bag. Verify: **`clearFields: ["System.Description"]` applies**
       (exit criterion 4); `setFields` no-op detection works on reference names;
       `README.md` defect note removed.
-- [~] **9. Contract-suite scaffolding** — `runWorkItemSourceContract` /
+- [x] **9. Contract-suite scaffolding** — `runWorkItemSourceContract` /
       `runWorkItemTargetContract` in `core/src/testing/`, plus in-memory fakes.
       Verify: **suite runs green against a fake adapter** (exit criterion 2), and
       fails when the fake violates an invariant.
-- [ ] **10. Close out** — full gate run, plan updated, PR opened.
+- [x] **10. Close out** — full gate run, plan updated, PR opened.
 
 ### Deviations from the spec
 
@@ -115,6 +124,19 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
 - **`AdoWorkItem.tags` is `readonly string[]`**, which required widening
   `normalizeTags` in the planner. Noted only because it is the kind of ripple a
   reviewer will see in the diff without an obvious cause.
+
+- **The contract suites need their own package entry point.** They import
+  `vitest`, so exporting them from the main barrel would make every production
+  consumer -- the CLI included -- load vitest at startup. They are published as
+  `@clothed-stability/core/testing` via an `exports` subpath, and the main
+  barrel is verified clean (`grep vitest packages/core/dist/index.js` finds
+  nothing). SPEC.md section 16.1 shows the suite living in `core/src/testing/`
+  but does not mention the entry-point split; it should.
+- **Deprecating `MigrationStatus` / `MigrationResult` broke lint.**
+  `strictTypeChecked` enables `@typescript-eslint/no-deprecated`, so the four
+  existing use sites in `core` and `migrators` became errors. Suppressed
+  file-locally with a reason pointing at phase 3, rather than un-deprecating:
+  verified that a *new* use still errors, so the signal survives.
 
 ### Unplanned work absorbed
 

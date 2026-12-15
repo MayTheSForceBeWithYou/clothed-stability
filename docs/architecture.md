@@ -126,6 +126,26 @@ The `cli` layer contains no business logic — it parses arguments and delegates
 
 ---
 
+## Adapter Contract Suites
+
+`@clothed-stability/core/testing` is a **separate entry point** from
+`@clothed-stability/core`. It exports the per-domain contract suites that every
+adapter must pass, plus in-memory fake adapters.
+
+It is separate because the suites import `vitest`. Re-exporting them from the
+main barrel would make every production consumer, the CLI included, load vitest
+at startup. Import it only from test files:
+
+```ts
+import { runWorkItemTargetContract } from '@clothed-stability/core/testing';
+```
+
+An adapter is not considered complete until its contract suite passes. The suite
+is the definition of the role, which is what keeps adapters for different systems
+behaving alike.
+
+---
+
 ## Future Work
 
 - Implement real ADO API calls in `ado-client`
