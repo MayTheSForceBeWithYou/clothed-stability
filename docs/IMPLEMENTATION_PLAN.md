@@ -8,7 +8,7 @@ work progresses — each step is checked off only when its verification passes.
 | **Current phase** | Phase 1 — canonical models, adapter interfaces, registry |
 | **Branch** | `phase1CanonicalModels` |
 | **Started from** | `b004a1e` on `main` |
-| **Status** | In progress |
+| **Status** | In progress — steps 1-6 of 10 done (142 tests green) |
 
 Legend: `[ ]` not started · `[~]` in progress · `[x]` done and verified · `[!]` blocked
 
@@ -101,6 +101,18 @@ Measured on `dev.azure.com/gps-aie-devops`, project AIE, 2026-12-14:
   `unknown` form and the concrete type is restored by the type argument on
   `getSource` / `getTarget`. Verified: the registry tests register
   `SourceAdapter<CanonicalWorkItem>` with no cast.
+
+### Unplanned work absorbed
+
+- **Source-encoding guard** (`packages/core/src/__tests__/source-encoding.test.ts`).
+  Two NUL bytes were emitted into the registry's slot-key template literal while
+  writing step 6. They were syntactically valid and semantically harmless, and
+  `tsc`, ESLint and Prettier all accepted them -- the only symptom was git
+  classifying `registry.ts` as **binary**, which makes its diffs unreviewable.
+  Fixed (separator is now `|`), and a test now walks every tracked text file via
+  `git ls-files` asserting no NUL bytes and valid UTF-8. Verified by re-injecting
+  the defect and confirming the test names the file and byte offset. Not in the
+  spec; kept because nothing else in the toolchain catches this class.
 
 ### New questions raised during implementation
 
