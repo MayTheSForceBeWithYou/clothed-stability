@@ -248,6 +248,40 @@ Type and status mapping is per domain:
 }
 ```
 
+#### What is extracted from Azure DevOps
+
+Work items carry their title, type, state, description, tags, assignee,
+area/iteration paths, custom fields, **parent relationship, links, attachments and
+comments**. Relations arrive with the work item itself (`$expand=all`), so links
+and attachments cost no extra requests; comments need one request per item and
+are skipped when `System.CommentCount` is 0.
+
+Attachment *content* is not downloaded during extraction — only the source URL is
+recorded, so bytes stream at load time rather than buffering thousands of files.
+
+Revision history is **not** extracted: no target can recreate a changelog, so
+there is no consumer for it.
+
+#### What is written to Jira
+
+Issues with their type, status, description, labels, components, assignee and
+custom fields — plus **comments, attachments and issue links**.
+
+Links are created in a **second pass**, after every issue exists: a link's target
+may not have been migrated when its source was, so resolving inline would drop
+every forward reference. The pass resolves each target through the ID-mapping
+journal.
+
+What is still lost, and reported per run rather than silently:
+
+| Content | Why |
+|---|---|
+| Revision history | Jira's changelog is system-generated and cannot be recreated |
+| Commits, pull requests, builds, branches | No Jira equivalent |
+| Hierarchy beyond three levels | Jira models parent/child as a field over three levels; ADO allows more |
+| Comment authorship | Jira attributes comments to the migrating account, so the original author and date are prefixed into the body |
+| Attachments over 10 MB | Jira Data Center's default limit; skipped with a report entry rather than failing the item |
+
 **Jira cannot create an issue in an arbitrary status.** Each issue is created in
 its workflow's initial status and then transitioned. A status the workflow cannot
 reach is a hard error naming the statuses it *can* reach — add an

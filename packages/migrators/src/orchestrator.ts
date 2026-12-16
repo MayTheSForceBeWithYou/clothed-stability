@@ -4,9 +4,15 @@ import {
   describeCredentialSource,
   isStatusAllowedForMode,
 } from '@clothed-stability/core';
+import { isArtifactLink } from '@clothed-stability/core';
 import type {
   AdapterContext,
   AdapterRegistry,
+  AttachmentContent,
+  CanonicalAttachment,
+  CanonicalLink,
+  CanonicalRef,
+  LinkPassEntry,
   DomainCapabilities,
   MappingKey,
   NormalizedConfig,
@@ -113,6 +119,7 @@ function contextFor(
   domain: NormalizedDomain,
   options: RunMigrationOptions,
   dryRun: boolean,
+  fetchAttachment?: (attachment: CanonicalAttachment) => Promise<AttachmentContent>,
 ): AdapterContext {
   const base = options.fetchFn ?? fetch;
   return {
@@ -122,6 +129,7 @@ function contextFor(
     fetchFn: dryRun ? createDryRunGuard(base) : base,
     dryRun,
     mapping: domain.mapping,
+    ...(fetchAttachment !== undefined ? { fetchAttachment } : {}),
   };
 }
 
@@ -219,7 +227,25 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
 
     // --- preflight ----------------------------------------------------------
     const sourceCtx = contextFor(sourceSystem, sourceToken, 'source', domain, options, dryRun);
-    const targetCtx = contextFor(targetSystem, targetToken, 'target', domain, options, dryRun);
+
+    // A target adapter holds only its own credentials, so attachment content is
+    // fetched through the source adapter and handed over bound to its context.
+    const openAttachment = source.openAttachment?.bind(source);
+    const fetchAttachment =
+      openAttachment === undefined
+        ? undefined
+        : (attachment: CanonicalAttachment): Promise<AttachmentContent> =>
+            openAttachment(sourceCtx, attachment);
+
+    const targetCtx = contextFor(
+      targetSystem,
+      targetToken,
+      'target',
+      domain,
+      options,
+      dryRun,
+      fetchAttachment,
+    );
 
     const [sourcePreflight, targetPreflight] = await Promise.all([
       source.preflight(sourceCtx),
@@ -252,6 +278,15 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
     // --- extract, map, load -------------------------------------------------
     const items: RunItemResult[] = [];
     const degradations = new Set<string>();
+
+    /**
+     * Links queued for the second pass.
+     *
+     * Only entity-to-entity links are kept. Source-control artifacts are the
+     * dominant relation in the measured project (about 9 per item) and can never
+     * be created in a target, so queueing them would cost memory for nothing.
+     */
+    const linkQueue: LinkPassEntry[] = [];
 
     const extractOptions = options.since !== undefined ? { since: options.since } : {};
 
@@ -309,6 +344,17 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
             );
           }
 
+          const entityLinks = ((entity as { links?: readonly CanonicalLink[] }).links ?? []).filter(
+            (link) => !isArtifactLink(link),
+          );
+          if (entityLinks.length > 0 && target.linkPass !== undefined) {
+            linkQueue.push({
+              source: (entity as { ref: CanonicalRef }).ref,
+              targetId: outcome.targetId,
+              links: entityLinks,
+            });
+          }
+
           items.push({
             sourceId: ref.id,
             ...(title !== undefined ? { sourceTitle: title } : {}),
@@ -332,6 +378,28 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
         }
       },
     );
+
+    // --- second pass: links, now that every entity exists -------------------
+    if (target.linkPass !== undefined && linkQueue.length > 0) {
+      const resolve = (ref: CanonicalRef): string | undefined =>
+        journal.getTargetId({
+          sourceSystem: ref.system,
+          domain: domain.domain,
+          sourceId: ref.id,
+        });
+
+      const linkResult = await target.linkPass(targetCtx, linkQueue, resolve);
+      for (const warning of linkResult.warnings) degradations.add(warning);
+
+      logger.info(
+        {
+          domain: domain.domain,
+          created: linkResult.created,
+          skipped: linkResult.skipped,
+        },
+        dryRun ? 'Link preview complete' : 'Link pass complete',
+      );
+    }
 
     const manualFollowUp = gaps.map(
       (gap) =>

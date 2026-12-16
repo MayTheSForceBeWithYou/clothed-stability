@@ -223,9 +223,18 @@ describe('validate command, v2 config', () => {
     expect(messages(info)).toContain('All referenced credentials resolved');
   });
 
-  it('reports no capability gap for an ADO-to-ADO pairing', async () => {
+  // The ADO source extracts comments, links and attachments; neither target
+  // writes them yet, so an ADO-to-ADO run is genuinely lossy and must say so.
+  it('reports the capability gap for an ADO-to-ADO pairing', async () => {
     await run(writeConfig(V2_CONFIG), '--offline');
-    expect(messages(info)).toContain('No capability gaps between source and target');
+
+    const gapCall = warn.mock.calls.find(
+      (c) => c[1] === 'Target cannot represent everything the source provides',
+    );
+    expect(gapCall).toBeDefined();
+    expect((gapCall?.[0] as { gaps: string[] }).gaps).toEqual(
+      expect.arrayContaining(['attachments', 'comments', 'links', 'hierarchy']),
+    );
   });
 
   it('checks a connection for each Azure DevOps system', async () => {

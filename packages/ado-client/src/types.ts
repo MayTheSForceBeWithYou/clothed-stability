@@ -1,4 +1,4 @@
-import type { AdoWorkItem, AdoWorkItemType, AdoProject } from './work-item.js';
+import type { AdoComment, AdoProject, AdoWorkItem, AdoWorkItemType } from './work-item.js';
 import type { Logger } from '@clothed-stability/utils';
 
 export interface AdoCredentials {
@@ -38,6 +38,14 @@ export interface IAdoClient {
 
   /** Lists work item types in a project */
   listWorkItemTypes(projectName: string): Promise<AdoWorkItemType[]>;
+
+  /**
+   * Comments on one work item.
+   *
+   * A separate endpoint, so this is one request per item. Callers should skip
+   * items whose `System.CommentCount` is 0.
+   */
+  getWorkItemComments(projectName: string, id: number): Promise<AdoComment[]>;
 
   /** Lists work items matching a WIQL query */
   queryWorkItems(projectName: string, wiql: string): Promise<AdoWorkItem[]>;

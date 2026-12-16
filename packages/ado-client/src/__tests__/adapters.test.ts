@@ -55,6 +55,7 @@ interface FakeClient {
   readonly getWorkItemsByIds: ReturnType<typeof vi.fn>;
   readonly queryWorkItems: ReturnType<typeof vi.fn>;
   readonly queryWorkItemIdsAfter: ReturnType<typeof vi.fn>;
+  readonly getWorkItemComments: ReturnType<typeof vi.fn>;
   writes(): number;
 }
 
@@ -98,8 +99,20 @@ function fakeClient(items: readonly AdoWorkItem[] = []): FakeClient {
     ),
   );
 
+  const getWorkItemComments = vi.fn((_p: string, id: number) =>
+    Promise.resolve([
+      {
+        id: id * 10,
+        text: `<p>comment on ${String(id)}</p>`,
+        createdBy: { displayName: 'Alice', uniqueName: 'alice@example.mil' },
+        createdDate: '2026-01-01T00:00:00Z',
+      },
+    ]),
+  );
+
   const client = {
     validateConnection: vi.fn(() => Promise.resolve()),
+    getWorkItemComments,
     listProjects: vi.fn(() => Promise.resolve([])),
     getWorkItem,
     getWorkItemsByIds,
@@ -117,6 +130,7 @@ function fakeClient(items: readonly AdoWorkItem[] = []): FakeClient {
     getWorkItemsByIds,
     queryWorkItems,
     queryWorkItemIdsAfter,
+    getWorkItemComments,
     writes: () => writes,
   };
 }
@@ -217,6 +231,83 @@ describe('chunked enumeration (L14)', () => {
 
     expect(items).toEqual(['1', '3']);
     expect(fake.queryWorkItemIdsAfter).not.toHaveBeenCalled();
+  });
+});
+
+describe('comment extraction', () => {
+  // 120,587 comments across 64,455 items: fetching unconditionally would add one
+  // request per item, most of them returning nothing.
+  it('skips the comments request when System.CommentCount is 0', async () => {
+    const fake = fakeClient([adoItem(1)]);
+    const source = createAdoWorkItemSource({ clientFactory: () => fake.client });
+
+    for await (const item of source.extract(adoContext('S', 'AIE'), {})) {
+      expect(item.comments).toEqual([]);
+    }
+    expect(fake.getWorkItemComments).not.toHaveBeenCalled();
+  });
+
+  it('fetches comments when the item reports having some', async () => {
+    const fake = fakeClient([adoItem(1, { 'System.CommentCount': 2 })]);
+    const source = createAdoWorkItemSource({ clientFactory: () => fake.client });
+
+    const collected: string[] = [];
+    for await (const item of source.extract(adoContext('S', 'AIE'), {})) {
+      collected.push(...item.comments.map((c) => c.body.value));
+    }
+
+    expect(fake.getWorkItemComments).toHaveBeenCalledTimes(1);
+    expect(collected).toEqual(['<p>comment on 1</p>']);
+  });
+});
+
+describe('relation extraction', () => {
+  // Relations arrive with the work item because every read uses $expand=all.
+  it('extracts links and attachments without any extra request', async () => {
+    const item: AdoWorkItem = {
+      ...adoItem(1),
+      relations: [
+        {
+          rel: 'System.LinkTypes.Hierarchy-Reverse',
+          url: 'https://dev.azure.com/org/_apis/wit/workItems/99',
+        },
+        {
+          rel: 'AttachedFile',
+          url: 'https://dev.azure.com/org/_apis/wit/attachments/g',
+          attributes: { name: 'spec.pdf', resourceSize: 1024 },
+        },
+        {
+          rel: 'ArtifactLink',
+          url: 'vstfs:///Git/Commit/abc',
+          attributes: { name: 'Fixed in Commit' },
+        },
+      ],
+    };
+
+    const fake = fakeClient([item]);
+    const source = createAdoWorkItemSource({ clientFactory: () => fake.client });
+
+    const [canonical] = await (async (): Promise<CanonicalWorkItem[]> => {
+      const out: CanonicalWorkItem[] = [];
+      for await (const c of source.extract(adoContext('S', 'AIE'), {})) out.push(c);
+      return out;
+    })();
+
+    expect(canonical?.parent?.id).toBe('99');
+    expect(canonical?.attachments.map((a) => a.name)).toEqual(['spec.pdf']);
+    expect(canonical?.links.map((l) => l.kind)).toEqual(['parent', 'commit']);
+    // getWorkItemsByIds is the only read; relations came along with it.
+    expect(fake.getWorkItemComments).not.toHaveBeenCalled();
+  });
+
+  it('declares the capabilities it now actually has', () => {
+    const source = createAdoWorkItemSource();
+    expect(source.capabilities.links).toBe(true);
+    expect(source.capabilities.attachments).toBe(true);
+    expect(source.capabilities.comments).toBe(true);
+    expect(source.capabilities.hierarchy).toBe(true);
+    // Still not claimed: no target can recreate a changelog.
+    expect(source.capabilities.history).toBe(false);
   });
 });
 

@@ -25,6 +25,21 @@
  * property silently matches nothing. That mismatch was a real defect: it made
  * `clearFields: ["System.Description"]` a permanent no-op.
  */
+/**
+ * One entry from a work item's `relations` array.
+ *
+ * Returned by `$expand=all`, which the client already requests -- so links and
+ * attachments cost no extra requests. `rel` carries the link type
+ * (`System.LinkTypes.Hierarchy-Reverse`, `AttachedFile`, `ArtifactLink`, ...) and
+ * `attributes` the per-type detail: a file name and size for an attachment, a
+ * human label such as "Pull Request" for an artifact link.
+ */
+export interface AdoRelation {
+  readonly rel: string;
+  readonly url: string;
+  readonly attributes?: Readonly<Record<string, unknown>>;
+}
+
 export interface AdoWorkItem {
   readonly id: number;
   readonly title: string;
@@ -38,6 +53,23 @@ export interface AdoWorkItem {
   readonly tags?: readonly string[];
   /** Raw field bag keyed by ADO reference name, as returned by the API. */
   readonly fields: Readonly<Record<string, unknown>>;
+  /** Links and attachments, as returned by `$expand=all`. */
+  readonly relations?: readonly AdoRelation[];
+}
+
+/**
+ * A work item comment.
+ *
+ * Comments are a separate endpoint, so fetching them costs one request per item.
+ * `System.CommentCount` is used to skip items that have none -- across the
+ * measured project that is a large share of the 64,455 items.
+ */
+export interface AdoComment {
+  readonly id: number;
+  readonly text: string;
+  readonly createdBy?: Readonly<Record<string, unknown>>;
+  readonly createdDate?: string;
+  readonly modifiedDate?: string;
 }
 
 /** An Azure DevOps project. */

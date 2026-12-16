@@ -80,6 +80,13 @@ export interface JiraClientOptions {
  * All Jira API access goes through this interface, mirroring the rule the repo
  * already applies to Azure DevOps.
  */
+export interface JiraIssueLinkType {
+  readonly id: string;
+  readonly name: string;
+  readonly inward: string;
+  readonly outward: string;
+}
+
 export interface IJiraClient {
   /** Deployment type and version, read at preflight and recorded in the report. */
   serverInfo(): Promise<JiraServerInfo>;
@@ -95,5 +102,30 @@ export interface IJiraClient {
     issueKey: string,
     transitionId: string,
     fields?: Record<string, unknown>,
+  ): Promise<void>;
+
+  /** Adds one comment. Jira attributes it to the authenticating account. */
+  addComment(issueKey: string, body: string): Promise<void>;
+
+  /** Uploads one attachment. Requires the XSRF-bypass header on Data Center. */
+  addAttachment(
+    issueKey: string,
+    name: string,
+    bytes: Uint8Array,
+    contentType?: string,
+  ): Promise<void>;
+
+  /** Link types configured on the instance, validated at preflight. */
+  getIssueLinkTypes(): Promise<readonly JiraIssueLinkType[]>;
+
+  /**
+   * Creates a link. `inward` is the issue the link points *from* in Jira's
+   * wording, e.g. for "blocks": inward blocks outward.
+   */
+  createIssueLink(
+    typeName: string,
+    inwardIssueKey: string,
+    outwardIssueKey: string,
+    comment?: string,
   ): Promise<void>;
 }

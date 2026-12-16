@@ -9,6 +9,7 @@ import type {
   JiraCreatedIssue,
   JiraIssue,
   JiraProject,
+  JiraIssueLinkType,
   JiraServerInfo,
   JiraTransition,
 } from './types.js';
@@ -215,6 +216,121 @@ export class JiraClient implements IJiraClient {
       },
       { expectEmpty: true },
     );
+  }
+
+  async addComment(issueKey: string, body: string): Promise<void> {
+    await this.request<unknown>(
+      'POST',
+      `${API_BASE}/issue/${encodeURIComponent(issueKey)}/comment`,
+      { body },
+    );
+  }
+
+  /**
+   * Uploads one attachment as multipart/form-data.
+   *
+   * Data Center requires `X-Atlassian-Token: no-check` on this endpoint -- the
+   * XSRF guard rejects the upload without it, with a message that does not say
+   * so. The boundary is built by `FormData`, so Content-Type is deliberately not
+   * set by hand.
+   */
+  async addAttachment(
+    issueKey: string,
+    name: string,
+    bytes: Uint8Array,
+    contentType?: string,
+  ): Promise<void> {
+    const form = new FormData();
+    // Uint8Array<ArrayBufferLike> is not a BlobPart under this lib target; copy
+    // into a plain ArrayBuffer-backed view, which is.
+    const buffer = new Uint8Array(bytes.byteLength);
+    buffer.set(bytes);
+    form.append(
+      'file',
+      new Blob([buffer.buffer], contentType !== undefined ? { type: contentType } : {}),
+      name,
+    );
+
+    await this.requestMultipart(
+      `${API_BASE}/issue/${encodeURIComponent(issueKey)}/attachments`,
+      form,
+    );
+  }
+
+  async getIssueLinkTypes(): Promise<readonly JiraIssueLinkType[]> {
+    const raw = await this.request<{ issueLinkTypes?: unknown }>(
+      'GET',
+      `${API_BASE}/issueLinkType`,
+    );
+
+    const types = Array.isArray(raw.issueLinkTypes) ? raw.issueLinkTypes : [];
+    return types.flatMap((entry): JiraIssueLinkType[] => {
+      const t = entry as { id?: unknown; name?: unknown; inward?: unknown; outward?: unknown };
+      if (typeof t.name !== 'string') return [];
+      return [
+        {
+          id: typeof t.id === 'string' ? t.id : '',
+          name: t.name,
+          inward: typeof t.inward === 'string' ? t.inward : '',
+          outward: typeof t.outward === 'string' ? t.outward : '',
+        },
+      ];
+    });
+  }
+
+  async createIssueLink(
+    typeName: string,
+    inwardIssueKey: string,
+    outwardIssueKey: string,
+    comment?: string,
+  ): Promise<void> {
+    await this.request<unknown>(
+      'POST',
+      `${API_BASE}/issueLink`,
+      {
+        type: { name: typeName },
+        inwardIssue: { key: inwardIssueKey },
+        outwardIssue: { key: outwardIssueKey },
+        ...(comment !== undefined ? { comment: { body: comment } } : {}),
+      },
+      { expectEmpty: true },
+    );
+  }
+
+  private async requestMultipart(path: string, form: FormData): Promise<void> {
+    const url = new URL(path, this.baseUrl).toString();
+
+    let response: Response;
+    try {
+      response = await this.fetchFn(url, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Authorization: this.authorization,
+          // Data Center's XSRF guard rejects the upload without this.
+          'X-Atlassian-Token': 'no-check',
+        },
+        body: form,
+      });
+    } catch (error: unknown) {
+      throw new Error(
+        `Network error during POST ${url}: ` +
+          (error instanceof Error ? error.message : String(error)),
+      );
+    }
+
+    if (!response.ok) {
+      let detail = '';
+      try {
+        detail = (await response.text()).slice(0, MAX_ERROR_BODY);
+      } catch {
+        detail = '';
+      }
+      throw new Error(
+        `Jira request failed with status ${String(response.status)} during POST ${url}` +
+          (detail.length > 0 ? `: ${detail}` : ''),
+      );
+    }
   }
 
   private async request<TResponse>(
