@@ -176,6 +176,35 @@ runWorkItemTargetContract({
   mutatingRequestCount: () => currentTargetClient.writes(),
 });
 
+describe('source preflight reads one work item id', () => {
+  it('passes with no warning when the project has work items', async () => {
+    const source = createAdoWorkItemSource({
+      clientFactory: () => fakeClient(FIXTURE_ITEMS).client,
+    });
+    const report = await source.preflight(adoContext('Azure DevOps Cloud', 'AIE'));
+    expect(report.ok).toBe(true);
+    expect(report.warnings).toEqual([]);
+  });
+
+  // Reaching the organisation does not prove the project exists or is readable.
+  it('fails, naming the project, when connected but the work items cannot be read', async () => {
+    const fake = fakeClient(FIXTURE_ITEMS);
+    fake.queryWorkItemIdsAfter.mockRejectedValue(new Error('status 404 during POST /wiql'));
+    const source = createAdoWorkItemSource({ clientFactory: () => fake.client });
+    const report = await source.preflight(adoContext('Azure DevOps Cloud', 'NoSuchProject'));
+    expect(report.ok).toBe(false);
+    expect(report.problems.join(' ')).toContain('cannot read work items from project');
+    expect(report.problems.join(' ')).toContain('NoSuchProject');
+  });
+
+  it('warns, without failing, when the project is readable but empty', async () => {
+    const source = createAdoWorkItemSource({ clientFactory: () => fakeClient([]).client });
+    const report = await source.preflight(adoContext('Azure DevOps Cloud', 'AIE'));
+    expect(report.ok).toBe(true);
+    expect(report.warnings.join(' ')).toContain('returned no work items');
+  });
+});
+
 describe('chunked enumeration (L14)', () => {
   it('walks the id space in chunks rather than one project-wide query', async () => {
     const many = Array.from({ length: 7 }, (_, i) => adoItem(i + 1));

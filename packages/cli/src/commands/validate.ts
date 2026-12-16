@@ -115,9 +115,29 @@ async function checkConnection(system: NormalizedSystem, logger: Logger): Promis
 export function registerValidateCommand(program: Command): void {
   program
     .command('validate')
-    .description('Validate a migration config file without running a migration')
+    .description(
+      'Validate a migration config file without running a migration: config shape, credential ' +
+        'references, and (unless --offline) a live connection check on each Azure DevOps system. ' +
+        'For a connectivity check of every system, including Jira, use "preflight".',
+    )
     .requiredOption('-c, --config <path>', 'Path to the migration config JSON file')
     .option('--offline', 'Validate config and credentials only; make no network calls', false)
+    .addHelpText(
+      'after',
+      `
+Stages, in order of cost (each stops the command if it fails):
+  1. config shape and semantics
+  2. credential references: every tokenEnvVar is set, every tokenFile is readable
+  3. live connections (skipped with --offline)
+
+Examples:
+  Check a config on a machine with no network access yet:
+    ado-migrate validate -c migration-config.json --offline
+  Check the config and the Azure DevOps connections:
+    ado-migrate validate -c migration-config.json
+
+Exit code: 0 when valid; non-zero (with the problem printed) otherwise.`,
+    )
     .action(async (options: { config: string; offline: boolean }) => {
       const logger = createLogger({ name: 'cli:validate' });
 

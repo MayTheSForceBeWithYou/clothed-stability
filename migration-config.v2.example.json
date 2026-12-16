@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "systems": {
+    "Azure DevOps Cloud": {
+      "baseUrl": "https://dev.azure.com/YOUR_ORGNAME_HERE",
+      "project": "YOUR_SOURCE_PROJECTNAME_HERE",
+      "auth": {
+        "type": "pat",
+        "tokenEnvVar": "ADO_SOURCE_PAT"
+      }
+    },
+    "Jira": {
+      "baseUrl": "https://YOUR_JIRA_HOST_HERE",
+      "deployment": "datacenter",
+      "projectKey": "YOUR_JIRA_PROJECT_KEY",
+      "auth": {
+        "type": "bearer",
+        "tokenEnvVar": "JIRA_TOKEN"
+      }
+    }
+  },
+  "domains": {
+    "workItems": {
+      "source": "Azure DevOps Cloud",
+      "target": "Jira",
+      "mapping": {
+        "types": {
+          "User Story": "Story",
+          "Bug": "Bug",
+          "Task": "Task",
+          "Feature": "Epic"
+        },
+        "states": {
+          "New": "To Do",
+          "Active": "In Progress",
+          "Closed": "Done"
+        }
+      }
+    }
+  },
+  "execution": {
+    "dryRun": true,
+    "logLevel": "info",
+    "concurrency": 2
+  }
+}

@@ -7,7 +7,7 @@ import type {
 } from './work-item.js';
 import type { IAdoClient, AdoClientOptions, CreateAdoClientOptions } from './types.js';
 import type { Logger } from '@clothed-stability/utils';
-import { createLogger } from '@clothed-stability/utils';
+import { createLogger, describeNetworkError } from '@clothed-stability/utils';
 
 const API_VERSION = '7.1';
 /**
@@ -66,10 +66,7 @@ function ensureTrailingSlash(value: string): string {
 }
 
 function formatErrorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
+  return describeNetworkError(error);
 }
 
 async function readResponseBody(response: Response): Promise<string | undefined> {

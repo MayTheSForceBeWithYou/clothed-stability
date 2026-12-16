@@ -31,9 +31,11 @@ export interface AdapterContext {
   /** Named child logger, e.g. `migrate:workItems:target:Jira`. */
   readonly logger: Logger;
   /**
-   * Injected fetch. Proxy and CA trust are already applied, and during a dry run
-   * this rejects any non-GET/HEAD request, so the no-writes guarantee does not
-   * depend on every adapter remembering to check `dryRun`.
+   * Injected fetch. Proxy and CA trust are NOT applied here: they come from the Node
+   * process environment (NODE_USE_ENV_PROXY, NODE_EXTRA_CA_CERTS; see docs/RUNNING.md).
+   * During a dry run this rejects any non-GET/HEAD request (a target context has no
+   * exceptions; a source context allows only the read-only WIQL POST), so the no-writes
+   * guarantee does not depend on every adapter remembering to check `dryRun`.
    */
   readonly fetchFn: typeof fetch;
   readonly dryRun: boolean;

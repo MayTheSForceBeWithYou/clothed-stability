@@ -1,4 +1,4 @@
-import { createLogger } from '@clothed-stability/utils';
+import { createLogger, describeNetworkError } from '@clothed-stability/utils';
 import type { Logger } from '@clothed-stability/utils';
 import type {
   IJiraClient,
@@ -356,10 +356,7 @@ export class JiraClient implements IJiraClient {
     try {
       response = await this.fetchFn(url, init);
     } catch (error: unknown) {
-      throw new Error(
-        `Network error during ${method} ${url}: ` +
-          (error instanceof Error ? error.message : String(error)),
-      );
+      throw new Error(`Network error during ${method} ${url}: ${describeNetworkError(error)}`);
     }
 
     this.logger.debug({ method, url, status: response.status }, 'Jira API response');

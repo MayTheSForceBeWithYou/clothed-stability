@@ -16,6 +16,13 @@ import type { Logger } from '@clothed-stability/utils';
 export interface RunItemResult {
   readonly sourceId: string;
   readonly sourceTitle?: string;
+  /** Source entity type, e.g. "User Story". Feeds the per-type inventory. */
+  readonly sourceType?: string;
+  readonly sourceState?: string;
+  /** How much content the entity carries; what a live run would also write. */
+  readonly commentCount?: number;
+  readonly attachmentCount?: number;
+  readonly linkCount?: number;
   readonly targetId?: string;
   readonly targetUrl?: string;
   readonly status: RunItemStatus;
@@ -33,6 +40,24 @@ export interface SystemReport {
   readonly authSource: string;
 }
 
+export interface TypeInventory {
+  readonly items: number;
+  /** Outcome per status. In a dry run these are would-create / would-update. */
+  readonly counts: Readonly<Record<RunItemStatus, number>>;
+  readonly comments: number;
+  readonly attachments: number;
+  readonly links: number;
+}
+
+export interface DomainInventory {
+  readonly totalItems: number;
+  readonly byType: Readonly<Record<string, TypeInventory>>;
+  readonly byState: Readonly<Record<string, number>>;
+  readonly comments: number;
+  readonly attachments: number;
+  readonly links: number;
+}
+
 export interface DomainReport {
   readonly domain: DomainName;
   readonly source: string;
@@ -40,6 +65,8 @@ export interface DomainReport {
   /** Capabilities the source provides and the target cannot represent. */
   readonly capabilityGaps: readonly string[];
   readonly counts: Readonly<Record<RunItemStatus, number>>;
+  /** What the source holds, by type and state, and what the run did with each. */
+  readonly inventory: DomainInventory;
   readonly items: readonly RunItemResult[];
   /** Fidelity losses observed per item: dropped comments, links, revisions. */
   readonly degradations: readonly string[];
@@ -58,6 +85,8 @@ export interface RunReport {
   readonly configPath: string;
   readonly configVersion: 1 | 2;
   readonly dryRun: boolean;
+  /** Set when the run was capped with --limit, so the counts are a sample. */
+  readonly limit?: number;
   readonly startedAt: string;
   readonly completedAt: string;
   readonly durationMs: number;
@@ -74,10 +103,103 @@ export function countStatuses(items: readonly RunItemResult[]): Record<RunItemSt
   return counts;
 }
 
+const UNKNOWN = '(unknown)';
+
+/**
+ * Reads the descriptive fields every entity kind may carry. Orchestrator code is
+ * generic over the entity, so this is deliberately defensive: a domain without a
+ * `type` simply contributes no per-type breakdown.
+ */
+export function describeEntity(
+  entity: unknown,
+): Pick<
+  RunItemResult,
+  'sourceType' | 'sourceState' | 'commentCount' | 'attachmentCount' | 'linkCount'
+> {
+  const e = entity as {
+    type?: unknown;
+    state?: unknown;
+    comments?: unknown;
+    attachments?: unknown;
+    links?: unknown;
+  };
+  const count = (value: unknown): number | undefined =>
+    Array.isArray(value) ? value.length : undefined;
+  const comments = count(e.comments);
+  const attachments = count(e.attachments);
+  const links = count(e.links);
+
+  return {
+    ...(typeof e.type === 'string' ? { sourceType: e.type } : {}),
+    ...(typeof e.state === 'string' ? { sourceState: e.state } : {}),
+    ...(comments !== undefined ? { commentCount: comments } : {}),
+    ...(attachments !== undefined ? { attachmentCount: attachments } : {}),
+    ...(links !== undefined ? { linkCount: links } : {}),
+  };
+}
+
+/** Tallies items by type and state. Pure, so the same figures can be re-derived. */
+export function buildInventory(items: readonly RunItemResult[]): DomainInventory {
+  const byType = new Map<
+    string,
+    { items: number; counts: Record<RunItemStatus, number>; c: number; a: number; l: number }
+  >();
+  const byState = new Map<string, number>();
+  let comments = 0;
+  let attachments = 0;
+  let links = 0;
+
+  for (const item of items) {
+    const type = item.sourceType ?? UNKNOWN;
+    const state = item.sourceState ?? UNKNOWN;
+    const bucket = byType.get(type) ?? {
+      items: 0,
+      counts: emptyStatusCounts(),
+      c: 0,
+      a: 0,
+      l: 0,
+    };
+    bucket.items += 1;
+    bucket.counts[item.status] += 1;
+    bucket.c += item.commentCount ?? 0;
+    bucket.a += item.attachmentCount ?? 0;
+    bucket.l += item.linkCount ?? 0;
+    byType.set(type, bucket);
+    byState.set(state, (byState.get(state) ?? 0) + 1);
+    comments += item.commentCount ?? 0;
+    attachments += item.attachmentCount ?? 0;
+    links += item.linkCount ?? 0;
+  }
+
+  const sortedEntries = <T>(map: Map<string, T>): [string, T][] =>
+    [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
+
+  return {
+    totalItems: items.length,
+    byType: Object.fromEntries(
+      sortedEntries(byType).map(([type, b]) => [
+        type,
+        {
+          items: b.items,
+          counts: b.counts,
+          comments: b.c,
+          attachments: b.a,
+          links: b.l,
+        } satisfies TypeInventory,
+      ]),
+    ),
+    byState: Object.fromEntries(sortedEntries(byState)),
+    comments,
+    attachments,
+    links,
+  };
+}
+
 export interface BuildRunReportInput {
   readonly configPath: string;
   readonly configVersion: 1 | 2;
   readonly dryRun: boolean;
+  readonly limit?: number;
   readonly startedAt: Date;
   readonly completedAt: Date;
   readonly systems: readonly SystemReport[];
@@ -92,6 +214,7 @@ export function buildRunReport(input: BuildRunReportInput): RunReport {
     configPath: input.configPath,
     configVersion: input.configVersion,
     dryRun: input.dryRun,
+    ...(input.limit !== undefined ? { limit: input.limit } : {}),
     startedAt: input.startedAt.toISOString(),
     completedAt: input.completedAt.toISOString(),
     durationMs: input.completedAt.getTime() - input.startedAt.getTime(),

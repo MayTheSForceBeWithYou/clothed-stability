@@ -91,12 +91,25 @@ export function renderPluginTable(rows: readonly PluginRow[]): string {
 export function registerPluginsCommand(program: Command): void {
   const plugins = program
     .command('plugins')
-    .description('Inspect the adapters compiled into this build');
+    .description(
+      'Inspect the adapters compiled into this build (adapters are not loaded at runtime, so ' +
+        'this is the only way to see what a given install supports)',
+    );
 
   plugins
     .command('list')
     .description('List every registered adapter with its domain, role and capabilities')
     .option('--json', 'Emit JSON instead of a table', false)
+    .addHelpText(
+      'after',
+      `
+Examples:
+  ado-migrate plugins list
+  ado-migrate plugins list --json
+
+Columns: DOMAIN (e.g. workItems), ROLE (source or target), KIND (system type), and the
+capabilities that adapter implements.`,
+    )
     .action((options: { json: boolean }) => {
       const rows = collectPluginRows(createRegistry());
       if (options.json) {
