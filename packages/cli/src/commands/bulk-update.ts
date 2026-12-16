@@ -15,14 +15,35 @@ import { createLogger } from '@clothed-stability/utils';
 export function registerBulkUpdateCommand(program: Command): void {
   program
     .command('bulk-update')
-    .description('Bulk update work items in place within an Azure DevOps project')
+    .description(
+      'Bulk update work items in place within one Azure DevOps project (no cross-project copy). ' +
+        'This is a separate tool from migrate: it reads the "source" connection of a version 1 config ' +
+        'and edits that project. Always try --dry-run first.',
+    )
     .requiredOption('-c, --config <path>', 'Path to the migration config JSON file')
     .requiredOption('-s, --spec <path>', 'Path to the bulk update spec JSON file')
-    .option('--dry-run', 'Force dry-run (overrides spec setting)', false)
+    .option(
+      '--dry-run',
+      'Preview the updates without applying them; overrides the spec setting',
+      false,
+    )
     .option('--limit <n>', 'Maximum number of work items to process', parseInt)
-    .option('--ids <ids>', 'Comma-separated work item IDs override')
-    .option('--query <wiql>', 'WIQL query override')
+    .option('--ids <ids>', 'Comma-separated work item IDs override, e.g. "101,102,103"')
+    .option('--query <wiql>', "WIQL query override; replaces the spec's selection")
     .option('--report <path>', 'Output report path', './bulk-update-report.json')
+    .addHelpText(
+      'after',
+      `
+Examples:
+  Preview what a spec would change:
+    ado-migrate bulk-update -c migration-config.json -s bulk-update-spec.json --dry-run
+  Apply it to the first 10 items only:
+    ado-migrate bulk-update -c migration-config.json -s bulk-update-spec.json --limit 10
+  Apply it to specific work items:
+    ado-migrate bulk-update -c migration-config.json -s bulk-update-spec.json --ids 101,102
+
+Exit code: 1 if any item failed to update, otherwise 0.`,
+    )
     .action(
       async (options: {
         config: string;

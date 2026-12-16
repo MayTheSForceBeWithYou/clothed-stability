@@ -6,8 +6,38 @@ export type { WorkItemTypeExtractorOptions } from './extractors/work-item-types.
 export { runMigration, capabilityGaps, MigrationAbortedError } from './orchestrator.js';
 export type { RunMigrationOptions } from './orchestrator.js';
 
-export { buildRunReport, printRunSummary, writeRunReport, countStatuses } from './report.js';
+export {
+  buildInventory,
+  buildRunReport,
+  countStatuses,
+  describeEntity,
+  printRunSummary,
+  writeRunReport,
+} from './report.js';
+export {
+  artifactPathsFor,
+  csvField,
+  renderInventoryCsv,
+  renderItemsCsv,
+  renderSummaryText,
+  writeRunArtifacts,
+} from './report-files.js';
+export type { RunArtifactPaths } from './report-files.js';
+export {
+  describeEnvironment,
+  renderPreflightText,
+  runPreflight,
+  writePreflightReport,
+} from './preflight.js';
 export type {
+  CredentialIssue,
+  PreflightCheck,
+  PreflightRunReport,
+  RunPreflightOptions,
+} from './preflight.js';
+export type {
+  DomainInventory,
+  TypeInventory,
   RunReport,
   RunSummary,
   RunItemResult,

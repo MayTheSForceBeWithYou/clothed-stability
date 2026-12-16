@@ -24,8 +24,9 @@ import type {
   TargetAdapter,
 } from '@clothed-stability/core';
 import { createDryRunGuard, runOverAsyncIterable } from '@clothed-stability/utils';
+import type { DryRunGuardOptions } from '@clothed-stability/utils';
 import type { Logger } from '@clothed-stability/utils';
-import { buildRunReport, countStatuses } from './report.js';
+import { buildInventory, buildRunReport, countStatuses, describeEntity } from './report.js';
 import type { DomainReport, RunItemResult, RunReport, SystemReport } from './report.js';
 
 /**
@@ -74,6 +75,11 @@ export interface RunMigrationOptions {
   readonly since?: Date;
   readonly dryRun?: boolean;
   /**
+   * Stop each domain's extraction after this many entities. Dry run only: a
+   * capped live run would leave a half-migrated target that looks complete.
+   */
+  readonly limit?: number;
+  /**
    * Base fetch for adapter contexts. During a dry run it is wrapped in the write
    * guard, so the no-writes guarantee does not depend on adapter discipline.
    */
@@ -98,7 +104,16 @@ export interface RunMigrationOptions {
   };
 }
 
-function connectionFor(system: NormalizedSystem, token: string): SystemConnection {
+/**
+ * POSTs that only read. Azure DevOps runs WIQL queries as `POST .../wiql`, and
+ * the source adapter cannot enumerate work items without one. Applied to source
+ * contexts only: the target's guard has no exceptions.
+ */
+const SOURCE_GUARD: DryRunGuardOptions = {
+  readOnlyPostPatterns: [/\/_apis\/wit\/wiql(?:[/?]|$)/i],
+};
+
+export function connectionFor(system: NormalizedSystem, token: string): SystemConnection {
   const username = system.auth.type === 'basic' ? system.auth.username : undefined;
   return {
     systemName: system.name,
@@ -112,12 +127,12 @@ function connectionFor(system: NormalizedSystem, token: string): SystemConnectio
   };
 }
 
-function contextFor(
+export function contextFor(
   system: NormalizedSystem,
   token: string,
   role: 'source' | 'target',
   domain: NormalizedDomain,
-  options: RunMigrationOptions,
+  options: Pick<RunMigrationOptions, 'logger' | 'fetchFn'>,
   dryRun: boolean,
   fetchAttachment?: (attachment: CanonicalAttachment) => Promise<AttachmentContent>,
 ): AdapterContext {
@@ -126,7 +141,7 @@ function contextFor(
     systemName: system.name,
     connection: connectionFor(system, token),
     logger: options.logger.child({ domain: domain.domain, role, system: system.name }),
-    fetchFn: dryRun ? createDryRunGuard(base) : base,
+    fetchFn: dryRun ? createDryRunGuard(base, role === 'source' ? SOURCE_GUARD : {}) : base,
     dryRun,
     mapping: domain.mapping,
     ...(fetchAttachment !== undefined ? { fetchAttachment } : {}),
@@ -141,6 +156,23 @@ export function capabilityGaps(
   return FIDELITY_CAPABILITIES.filter((key) => source[key] && !target[key]);
 }
 
+/** Yields at most `limit` values, then closes the source so it stops fetching. */
+async function* takeFirst<T>(
+  source: AsyncIterable<T>,
+  limit: number | undefined,
+): AsyncGenerator<T> {
+  if (limit === undefined) {
+    yield* source;
+    return;
+  }
+  let taken = 0;
+  for await (const value of source) {
+    yield value;
+    taken += 1;
+    if (taken >= limit) return;
+  }
+}
+
 export async function runMigration(options: RunMigrationOptions): Promise<RunReport> {
   const { config, registry, logger } = options;
   const dryRun = options.dryRun ?? config.execution.dryRun;
@@ -150,6 +182,19 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
     options.domains === undefined
       ? config.domains
       : config.domains.filter((d) => options.domains?.includes(d.domain));
+
+  if (options.limit !== undefined) {
+    if (!dryRun) {
+      throw new MigrationAbortedError('--limit is only allowed on a dry run', [
+        'a capped live run would leave the target looking complete when it is not',
+      ]);
+    }
+    if (!Number.isInteger(options.limit) || options.limit < 1) {
+      throw new MigrationAbortedError('--limit must be a positive integer', [
+        `received ${String(options.limit)}`,
+      ]);
+    }
+  }
 
   if (selected.length === 0) {
     throw new MigrationAbortedError('No domains selected to run', [
@@ -291,11 +336,12 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
     const extractOptions = options.since !== undefined ? { since: options.since } : {};
 
     await runOverAsyncIterable(
-      source.extract(sourceCtx, extractOptions),
+      takeFirst(source.extract(sourceCtx, extractOptions), options.limit),
       config.execution.concurrency,
       async (entity) => {
         const ref = (entity as { ref: { id: string }; title?: string }).ref;
         const title = (entity as { title?: string }).title;
+        const described = describeEntity(entity);
 
         const mappingKey: MappingKey = {
           sourceSystem: sourceSystem.name,
@@ -312,6 +358,7 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
             items.push({
               sourceId: ref.id,
               ...(title !== undefined ? { sourceTitle: title } : {}),
+              ...described,
               targetId: existing.targetId,
               ...(existing.targetUrl !== undefined ? { targetUrl: existing.targetUrl } : {}),
               status: 'unchanged',
@@ -358,6 +405,7 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
           items.push({
             sourceId: ref.id,
             ...(title !== undefined ? { sourceTitle: title } : {}),
+            ...described,
             targetId: outcome.targetId,
             ...(outcome.targetUrl !== undefined ? { targetUrl: outcome.targetUrl } : {}),
             status,
@@ -372,6 +420,7 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
           items.push({
             sourceId: ref.id,
             ...(title !== undefined ? { sourceTitle: title } : {}),
+            ...described,
             status: 'failed',
             error: message,
           });
@@ -412,6 +461,7 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
       target: domain.target,
       capabilityGaps: gaps,
       counts: countStatuses(items),
+      inventory: buildInventory(items),
       items,
       degradations: [...degradations],
       manualFollowUp,
@@ -434,6 +484,7 @@ export async function runMigration(options: RunMigrationOptions): Promise<RunRep
     configPath: options.configPath,
     configVersion: config.sourceVersion,
     dryRun,
+    ...(options.limit !== undefined ? { limit: options.limit } : {}),
     startedAt,
     completedAt: new Date(),
     systems: [...systemReports.values()],

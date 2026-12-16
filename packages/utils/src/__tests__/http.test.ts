@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   HttpStatusError,
   createDryRunGuard,
+  createTimeoutFetch,
   createRetryingFetch,
+  describeNetworkError,
   isRetryableHttpError,
   isSafeMethod,
   parseRetryAfter,
@@ -85,6 +87,84 @@ describe('createDryRunGuard', () => {
       await expect(guarded('https://example.invalid/x', { method })).rejects.toThrow(/dry run/);
     }
     expect(inner).not.toHaveBeenCalled();
+  });
+});
+
+describe('createDryRunGuard read-only POST allowance', () => {
+  const wiql = [/\/_apis\/wit\/wiql(?:[/?]|$)/i];
+
+  it('lets a POST through when its URL matches an allowed read-only pattern', async () => {
+    const inner = vi.fn().mockResolvedValue(response(200));
+    const guarded = createDryRunGuard(inner as unknown as typeof fetch, {
+      readOnlyPostPatterns: wiql,
+    });
+    await guarded('https://dev.azure.com/o/P/_apis/wit/wiql?$top=200&api-version=7.1', {
+      method: 'POST',
+    });
+    expect(inner).toHaveBeenCalledTimes(1);
+  });
+
+  it('still refuses every other POST, and every other mutating method on an allowed URL', async () => {
+    const inner = vi.fn().mockResolvedValue(response(200));
+    const guarded = createDryRunGuard(inner as unknown as typeof fetch, {
+      readOnlyPostPatterns: wiql,
+    });
+    await expect(
+      guarded('https://dev.azure.com/o/P/_apis/wit/workitems/$Bug', { method: 'POST' }),
+    ).rejects.toThrow(/dry run/);
+    for (const method of ['PATCH', 'PUT', 'DELETE']) {
+      await expect(guarded('https://dev.azure.com/o/P/_apis/wit/wiql', { method })).rejects.toThrow(
+        /dry run/,
+      );
+    }
+    expect(inner).not.toHaveBeenCalled();
+  });
+});
+
+describe('describeNetworkError', () => {
+  it('surfaces the root cause hidden behind "fetch failed"', () => {
+    const cause = Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:443'), {
+      code: 'ECONNREFUSED',
+    });
+    const error = new TypeError('fetch failed', { cause });
+    expect(describeNetworkError(error)).toBe(
+      'fetch failed (ECONNREFUSED: connect ECONNREFUSED 10.0.0.1:443)',
+    );
+  });
+
+  it('handles an error with no cause and a non-error', () => {
+    expect(describeNetworkError(new Error('boom'))).toBe('boom');
+    expect(describeNetworkError('plain')).toBe('plain');
+  });
+});
+
+describe('createTimeoutFetch', () => {
+  it('passes a prompt response through', async () => {
+    const inner = vi.fn().mockResolvedValue(response(200));
+    const f = createTimeoutFetch(inner as unknown as typeof fetch, 1000);
+    const result = await f('https://example.invalid/x');
+    expect(result.status).toBe(200);
+  });
+
+  it('fails a request that never answers, naming the method and URL', async () => {
+    const inner = vi.fn(
+      (_input: unknown, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('aborted', 'AbortError'));
+          });
+        }),
+    );
+    const f = createTimeoutFetch(inner as unknown as typeof fetch, 20);
+    await expect(f('https://example.invalid/slow', { method: 'POST' })).rejects.toThrow(
+      /request timed out after 0s: POST https:\/\/example\.invalid\/slow/,
+    );
+  });
+
+  it('rethrows an unrelated network error unchanged', async () => {
+    const inner = vi.fn().mockRejectedValue(new Error('ECONNRESET'));
+    const f = createTimeoutFetch(inner as unknown as typeof fetch, 1000);
+    await expect(f('https://example.invalid/x')).rejects.toThrow('ECONNRESET');
   });
 });
 

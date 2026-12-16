@@ -105,7 +105,10 @@ export function renderJournalSummary(
 export function registerJournalCommand(program: Command): void {
   const journalCmd = program
     .command('journal')
-    .description('Inspect the source-to-target ID mapping journal');
+    .description(
+      'Inspect the source-to-target ID mapping journal that live runs append to. ' +
+        'A dry run never writes to it.',
+    );
 
   journalCmd
     .command('inspect')
@@ -114,6 +117,15 @@ export function registerJournalCommand(program: Command): void {
     .option('--domain <name>', 'Only mappings for this domain')
     .option('--source-system <name>', 'Only mappings from this source system')
     .option('--list', 'List every mapping, not just the counts', false)
+    .addHelpText(
+      'after',
+      `
+Examples:
+  ado-migrate journal inspect
+  ado-migrate journal inspect --domain workItems --list
+  ado-migrate journal inspect --source-system "Azure DevOps Cloud"
+  ado-migrate journal inspect -f /data/run1/migration-journal.jsonl`,
+    )
     .action((options: { file: string; domain?: string; sourceSystem?: string; list: boolean }) => {
       const journal = new MigrationJournal(options.file);
       journal.load();

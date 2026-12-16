@@ -85,9 +85,34 @@ export function createAdoWorkItemSource(
       }
 
       try {
-        projectFromContext(ctx);
-        await clientFor(ctx).validateConnection();
-        return { ok: true, problems: [], warnings: [], detectedVersion: 'Azure DevOps Cloud' };
+        const project = projectFromContext(ctx);
+        const client = clientFor(ctx);
+        await client.validateConnection();
+
+        // The organisation answering proves the network and the credential, not that
+        // this project exists or that the credential may read its work items. Ask for
+        // one id: cheap, read-only, and it fails with the real HTTP status if not.
+        const warnings: string[] = [];
+        try {
+          const firstIds = await client.queryWorkItemIdsAfter(project, 0, 1);
+          if (firstIds.length === 0) {
+            warnings.push(
+              `systems."${ctx.systemName}": project "${project}" returned no work items. ` +
+                'Check the project name and that the credential has "Work Items: Read" on it.',
+            );
+          }
+        } catch (error: unknown) {
+          return {
+            ok: false,
+            problems: [
+              `systems."${ctx.systemName}": connected, but cannot read work items from ` +
+                `project "${project}": ${error instanceof Error ? error.message : String(error)}`,
+            ],
+            warnings: [],
+          };
+        }
+
+        return { ok: true, problems: [], warnings, detectedVersion: 'Azure DevOps Cloud' };
       } catch (error: unknown) {
         return {
           ok: false,

@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MockInstance } from 'vitest';
 import { Command } from 'commander';
 
 /**
@@ -10,14 +11,21 @@ import { Command } from 'commander';
  * is tested in `@clothed-stability/migrators`, against the real adapters.
  */
 
-const { info, warn, error, runMigration, writeRunReport, printRunSummary, createAdoClient } =
+const { info, warn, error, runMigration, writeRunArtifacts, printRunSummary, createAdoClient } =
   vi.hoisted(() => ({
     info: vi.fn(),
     warn: vi.fn(),
     error: vi.fn(),
     runMigration: vi.fn(),
     // Declared with its real signature so `mock.calls[n][1]` is typed as the path.
-    writeRunReport: vi.fn((_report: unknown, _path: string) => Promise.resolve()),
+    writeRunArtifacts: vi.fn((_report: unknown, path: string) =>
+      Promise.resolve({
+        json: path,
+        summary: path,
+        inventoryCsv: path,
+        itemsCsv: path,
+      }),
+    ),
     printRunSummary: vi.fn(),
     createAdoClient: vi.fn(),
   }));
@@ -41,7 +49,7 @@ vi.mock('@clothed-stability/ado-client', async (importOriginal) => ({
 vi.mock('@clothed-stability/migrators', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@clothed-stability/migrators')>()),
   runMigration,
-  writeRunReport,
+  writeRunArtifacts,
   printRunSummary,
 }));
 
@@ -76,6 +84,7 @@ function emptyReport(overrides: Record<string, unknown> = {}): Record<string, un
 }
 
 let dir: string | undefined;
+let stdout: MockInstance<typeof process.stdout.write> | undefined;
 
 function writeConfig(content: unknown): string {
   dir = mkdtempSync(join(tmpdir(), 'cli-migrate-test-'));
@@ -98,16 +107,20 @@ beforeEach(() => {
   warn.mockReset();
   error.mockReset();
   runMigration.mockReset();
-  writeRunReport.mockReset();
+  writeRunArtifacts.mockReset();
   printRunSummary.mockReset();
   runMigration.mockResolvedValue(emptyReport());
-  writeRunReport.mockResolvedValue(undefined);
+  writeRunArtifacts.mockImplementation((_report: unknown, path: string) =>
+    Promise.resolve({ json: path, summary: path, inventoryCsv: path, itemsCsv: path }),
+  );
+  stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   process.env['ADO_SOURCE_PAT'] = 'fake-source-pat';
   process.env['ADO_TARGET_PAT'] = 'fake-target-pat';
   process.exitCode = undefined;
 });
 
 afterEach(() => {
+  stdout?.mockRestore();
   delete process.env['ADO_SOURCE_PAT'];
   delete process.env['ADO_TARGET_PAT'];
   if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
@@ -139,13 +152,56 @@ describe('migrate command', () => {
 
   it('writes the report to the configured path', async () => {
     await run(writeConfig(V1_CONFIG));
-    expect(writeRunReport).toHaveBeenCalledTimes(1);
-    expect(writeRunReport.mock.calls[0]?.[1]).toBe('./output/migration-report.json');
+    expect(writeRunArtifacts).toHaveBeenCalledTimes(1);
+    expect(writeRunArtifacts.mock.calls[0]?.[1]).toBe('./output/migration-report.json');
+  });
+
+  // A preview must never replace the record of a live run.
+  it('writes a dry run to its own default file, not the live report path', async () => {
+    await run(writeConfig(V1_CONFIG), '--dry-run');
+    expect(writeRunArtifacts.mock.calls[0]?.[1]).toBe('output/dry-run-report.json');
+  });
+
+  it('prints the readable summary to stdout', async () => {
+    runMigration.mockResolvedValue(emptyReport({ dryRun: true }));
+    await run(writeConfig(V1_CONFIG), '--dry-run');
+    const printed = stdout?.mock.calls.map((c) => String(c[0])).join('') ?? '';
+    expect(printed).toContain('Migration report: DRY RUN (nothing was written to any target)');
   });
 
   it('honours --report', async () => {
     await run(writeConfig(V1_CONFIG), '--report', './custom/report.json');
-    expect(writeRunReport.mock.calls[0]?.[1]).toBe('./custom/report.json');
+    expect(writeRunArtifacts.mock.calls[0]?.[1]).toBe('./custom/report.json');
+  });
+
+  it('passes --limit through on a dry run', async () => {
+    await run(writeConfig(V1_CONFIG), '--dry-run', '--limit', '25');
+    expect((runMigration.mock.calls[0]?.[0] as { limit: number }).limit).toBe(25);
+  });
+
+  it('refuses --limit without --dry-run, exiting 2 before any work', async () => {
+    await expect(run(writeConfig(V1_CONFIG), '--limit', '25')).rejects.toThrow(
+      /--limit is only allowed on a dry run/,
+    );
+    expect(process.exitCode).toBe(2);
+    expect(runMigration).not.toHaveBeenCalled();
+  });
+
+  it('rejects a non-numeric --limit', async () => {
+    await expect(run(writeConfig(V1_CONFIG), '--dry-run', '--limit', 'ten')).rejects.toThrow();
+    expect(runMigration).not.toHaveBeenCalled();
+  });
+
+  it('bounds every request with a timeout unless it is switched off', async () => {
+    const configPath = writeConfig(V1_CONFIG);
+    await run(configPath, '--dry-run');
+    expect(typeof (runMigration.mock.calls[0]?.[0] as { fetchFn?: unknown }).fetchFn).toBe(
+      'function',
+    );
+
+    runMigration.mockClear();
+    await run(configPath, '--dry-run', '--request-timeout', '0');
+    expect(runMigration.mock.calls[0]?.[0]).not.toHaveProperty('fetchFn');
   });
 
   it('passes --dry-run through', async () => {
@@ -215,6 +271,6 @@ describe('migrate command failure modes', () => {
   it('does not write a report when the orchestrator aborts', async () => {
     runMigration.mockRejectedValue(new Error('Preflight failed for domain "workItems"'));
     await expect(run(writeConfig(V1_CONFIG))).rejects.toThrow(/Preflight failed/);
-    expect(writeRunReport).not.toHaveBeenCalled();
+    expect(writeRunArtifacts).not.toHaveBeenCalled();
   });
 });

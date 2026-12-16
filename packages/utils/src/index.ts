@@ -6,9 +6,11 @@ export { runWithConcurrency, runOverAsyncIterable } from './concurrency.js';
 export {
   createDryRunGuard,
   createRetryingFetch,
+  createTimeoutFetch,
+  describeNetworkError,
   parseRetryAfter,
   isSafeMethod,
   isRetryableHttpError,
   HttpStatusError,
 } from './http.js';
-export type { HttpClientOptions } from './http.js';
+export type { DryRunGuardOptions, HttpClientOptions } from './http.js';

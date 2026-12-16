@@ -79,14 +79,89 @@ export function parseRetryAfter(
  * adapter bug writing to a production Jira is unrecoverable, so the guarantee
  * does not rest on every adapter remembering to check.
  */
-export function createDryRunGuard(inner: typeof fetch): typeof fetch {
+/**
+ * Renders a network failure with its root cause.
+ *
+ * Node's fetch reports nearly every failure as `TypeError: fetch failed`; the
+ * useful part (ECONNREFUSED, ENOTFOUND, ETIMEDOUT, a certificate error such as
+ * UNABLE_TO_VERIFY_LEAF_SIGNATURE) is in `error.cause`. Without it an operator
+ * on a locked-down network cannot tell a firewall from a proxy from a TLS
+ * inspection certificate.
+ */
+export function describeNetworkError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const causes: string[] = [];
+  let cause: unknown = (error as { cause?: unknown }).cause;
+  for (let depth = 0; depth < 3 && cause instanceof Error; depth += 1) {
+    const code = (cause as { code?: unknown }).code;
+    causes.push(typeof code === 'string' ? `${code}: ${cause.message}` : cause.message);
+    cause = (cause as { cause?: unknown }).cause;
+  }
+  return causes.length === 0 ? error.message : `${error.message} (${causes.join('; ')})`;
+}
+
+/**
+ * Wraps a fetch so a request that gets no answer fails after `timeoutMs`.
+ *
+ * Without this, a firewall that silently drops packets leaves the tool waiting
+ * for the operating system's own connect timeout, which can be minutes per
+ * request -- the worst possible behaviour for a connectivity check. The error
+ * names the method and URL so the blocked endpoint is obvious.
+ */
+export function createTimeoutFetch(inner: typeof fetch, timeoutMs: number): typeof fetch {
+  const withTimeout = async (
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1],
+  ): Promise<Response> => {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const signal =
+      init?.signal === undefined || init.signal === null
+        ? timeoutSignal
+        : AbortSignal.any([init.signal, timeoutSignal]);
+    try {
+      return await inner(input, { ...init, signal });
+    } catch (error: unknown) {
+      if (timeoutSignal.aborted) {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        throw new Error(
+          `request timed out after ${String(Math.round(timeoutMs / 1000))}s: ` +
+            `${(init?.method ?? 'GET').toUpperCase()} ${url}. The host is not answering; check the ` +
+            'firewall, proxy settings and that the URL is correct.',
+        );
+      }
+      throw error;
+    }
+  };
+
+  return withTimeout as unknown as typeof fetch;
+}
+
+export interface DryRunGuardOptions {
+  /**
+   * URL patterns for which a POST is known to be read-only.
+   *
+   * Azure DevOps runs WIQL queries as `POST .../_apis/wit/wiql`: it is a query,
+   * not a write, and the source adapter cannot enumerate work items without it.
+   * Apply this to **source** connections only; the target's guard stays strict.
+   */
+  readonly readOnlyPostPatterns?: readonly RegExp[];
+}
+
+export function createDryRunGuard(
+  inner: typeof fetch,
+  options: DryRunGuardOptions = {},
+): typeof fetch {
+  const readOnlyPosts = options.readOnlyPostPatterns ?? [];
   const guarded = async (
     input: Parameters<typeof fetch>[0],
     init?: Parameters<typeof fetch>[1],
   ): Promise<Response> => {
     const method = init?.method ?? 'GET';
-    if (!isSafeMethod(method)) {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const allowedPost =
+      method.toUpperCase() === 'POST' && readOnlyPosts.some((pattern) => pattern.test(url));
+    if (!isSafeMethod(method) && !allowedPost) {
       throw new Error(
         `dry run: refused to send ${method.toUpperCase()} ${url}. ` +
           'A dry run must not change the target.',
